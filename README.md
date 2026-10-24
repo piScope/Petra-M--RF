@@ -40,6 +40,7 @@ This module provides various Frequency domain RF interface to Petra-M.
  *    EM2Da_Port        : TE, TEM, Coax port
  *    EM2Da_E           : Electric field
  *    EM2Da_Continuity  : Continuitiy
+ *    EM2Da_axis        : Symmetry axis (m=0, m>1. ToDo m=1)
 
 ### EM2D : Frequency domain Maxwell equation in 2D space
   Domain:   
