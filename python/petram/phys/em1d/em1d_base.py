@@ -3,6 +3,7 @@ import numpy as np
 
 from petram.model import Domain, Bdry, Pair
 from petram.phys.phys_model import Phys, PhysModule, VectorPhysCoefficient, PhysCoefficient
+from petram.phys.pycomplex_coefficient import PyComplexConstant
 
 # define variable for this BC.
 from petram.phys.vtable import VtableElement, Vtable
@@ -59,6 +60,29 @@ class EM1D_Domain(Domain, Phys):
                        real = real)
             return self.restrict_coeff(coeff, engine)                        
 
+    def get_coeffs(self):
+        """
+        Return full epsilon, mu, sigma coefficients and ky, kz before PML.
+
+        Epsilon and sigma include the Maxwell frequency and row scaling.
+        Mu includes reciprocal row scaling, so its inverse matches the
+        curl coefficient. Coefficients may be complex scalars or tensors.
+        """
+        raise NotImplementedError("get_coeffs should be implemented by the material domain")
+
+    def get_div_coeffs_cmpt(self, j):
+        """
+        Return Q[0, j], Q[1, j], Q[2, j], ky, kz for divergence assembly.
+        """
+        ec, mc, sc, ky, kz = self.jited_coeff
+        # TODO: apply the PML transformation to ec, mc, sc together here,
+        # before forming Q and extracting its components.
+        q = ec + sc
+        if q.kind == 'matrix':
+            return q[0, j], q[1, j], q[2, j], ky, kz
+        column = [PyComplexConstant(0.0) for i in range(3)]
+        column[j] = q
+        return column[0], column[1], column[2], ky, kz
 
 class EM1D_Bdry(Bdry, Phys):
     has_3rd_panel = True        

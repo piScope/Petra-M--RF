@@ -151,13 +151,8 @@ class EM2Da(EMPhysModule):
 
     @property
     def dep_vars0(self):
-        '''
-        list of dependent variables, for example.
-           [Et, rEf]
-           [Et, rEf, psi]
-        '''
-        ret = self.dep_vars_base
-        return [x + self.dep_vars_suffix for x in ret]
+        # Primary solver variables, excluding time derivative fields.
+        return self.dep_vars
 
     @property
     def dep_vars_base(self):

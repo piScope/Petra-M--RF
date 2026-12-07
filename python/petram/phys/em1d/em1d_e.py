@@ -42,11 +42,12 @@ class EM1D_E(EM1D_Bdry):
     vt  = Vtable(data)
     
     def get_essential_idx(self, kfes):
-        if kfes > 3: return
-        return self._sel_index
+        if kfes in (1, 2):
+            return self._sel_index
+        return []
 
     def apply_essential(self, engine, gf, real = False, kfes = 0):
-        if kfes == 0: return
+        if kfes in (0, 3): return
         if real:       
             dprint1("Apply Ess.(real)" + str(self._sel_index))
         else:
