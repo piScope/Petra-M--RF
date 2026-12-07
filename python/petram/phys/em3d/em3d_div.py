@@ -46,14 +46,14 @@ class EM3D_Div(Domain, Phys):
     def attribute_set(self, v):
         super(EM3D_Div, self).attribute_set(v)
         v['sel_readonly'] = False
-        v['sel_index'] = []
-        v['psi0'] = 0.0
+        v['sel_index'] = ['all']
+        v['psi0_txt'] = "0.0"
         v['material_weighting'] = 0
         v['essential_bdr'] = 'exterior_bdr'
         return v
     
     def panel1_param(self):
-        return [["psi",  float(self.psi0),  300, {}],
+        return [["psi",  self.psi0_txt,  0, {}],
                 ["essential_bdr",  self.essential_bdr,  0, {}],
                 [None, None, 1, {"values": material_weighting_opts}]]
 
@@ -63,12 +63,25 @@ class EM3D_Div(Domain, Phys):
                 "Enforce total-current conservation, including displacement current: div(ε_eff E)=0"]
 
     def get_panel1_value(self):
-        return (float(self.psi0),
+        return (self.psi0_txt,
                 self.essential_bdr,
                 material_weighting_opts[self.material_weighting])
 
     def import_panel1_value(self, v):
-        self.psi0 = float(v[0])
+        try:
+            _ = complex(v[0])
+        except ValueError:
+            import ifigure.widgets.dialog as dialog
+            import wx
+            import traceback
+            wx.CallAfter(dialog.showtraceback,
+                         parent=None,
+                         txt='Failed to evaluate expression (psi0)',
+                         title='Error',
+                         traceback=traceback.format_exc())
+            return
+
+        self.psi0_txt = v[0]
         self.essential_bdr = str(v[1])
         self.material_weighting = material_weighting_opts.index(v[2])
 
@@ -109,8 +122,9 @@ class EM3D_Div(Domain, Phys):
         sol_extra[name] = np.array(sol)
     '''
 
-    def add_mix_contribution(self, engine, mbf, r, c, is_trans, real = True):
-        dprint1("Add Mixed contribution: " + str((r, c, is_trans, real)))
+    def add_mix_contribution2(self, engine, mbf, r, c, is_trans, is_conj,
+                              real=True):
+        dprint1("Add Mixed contribution: " + str((r, c, is_trans, is_conj, real)))
         itg =  mfem.MixedVectorWeakDivergenceIntegrator
         self.set_integrator_realimag_mode(real)
         
@@ -130,6 +144,9 @@ class EM3D_Div(Domain, Phys):
             if dom.has_pml():
                coeff1 = dom.make_PML_coeff(coeff1)
                coeff3 = dom.make_PML_coeff(coeff3)
+            if is_conj:
+                coeff1 = coeff1.conj()
+                coeff3 = coeff3.conj()
            
             self.add_integrator(engine, 'epsilonr', coeff1,
                                 mbf.AddDomainIntegrator,
@@ -140,15 +157,11 @@ class EM3D_Div(Domain, Phys):
             
     def apply_essential(self, engine, gf, real = False, kfes = 0):
         if kfes == 0: return
-        if real:       
-            dprint1("Apply Ess.(real)" + str(self._sel_index))
-            coeff = mfem.ConstantCoefficient(float(self.psi0))
-        else:
-            return
-            #dprint1("Apply Ess.(imag)" + str(self._sel_index))
-            #coeff = mfem.ConstantCoefficient(complex(self.psi0).imag)
 
-        coeff = self.restrict_coeff(coeff, engine)
+        psi0 = complex(self.psi0_txt)
+        value = np.real(psi0) if real else np.imag(psi0)
+        coeff = mfem.ConstantCoefficient(float(value))
+
         mesh = engine.get_mesh(mm = self)        
         ibdr = mesh.bdr_attributes.ToList()
         bdr_attr = [0]*mesh.bdr_attributes.Max()
