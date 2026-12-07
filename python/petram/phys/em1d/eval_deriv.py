@@ -16,13 +16,19 @@ else:
     DiscreteLinearOperator = mfem.DiscreteLinearOperator
     GridFunction = mfem.GridFunction
 
+
 def eval_grad(gfr, gfi=None):
     '''
     evaluate grad
     '''
-    fes = gfr.FESpace()
+    if use_parallel:
+        fes = gfr.ParFESpace()
+        mesh = fes.GetParMesh()
+    else:
+        fes = gfr.FESpace()
+        mesh = fes.GetMesh()
+
     ordering = fes.GetOrdering()
-    mesh = fes.GetMesh()
     vdim = 1
     sdim = mesh.SpaceDimension()
     p = fes.GetOrder(0)
@@ -43,5 +49,5 @@ def eval_grad(gfr, gfi=None):
         grad.Mult(gfi, bi)
     else:
         bi = None
-    # needs to return rts to prevent rts to be collected.
-    return br, bi, rts
+    # Keep both the space and its finite-element collection alive.
+    return br, bi, (rts, l2_coll)

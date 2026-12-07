@@ -4,18 +4,10 @@
   DiscreteLinearOperator
 
 '''
-import mfem
-import numpy as np
-
 from petram.mfem_config import use_parallel
 import petram.debug
 
 dprint1, dprint2, dprint3 = petram.debug.init_dprints('eval_deriv')
-
-if mfem.__version__.startswith('4.2'):
-    isMFEM42 = True
-else:
-    isMFEM42 = False
 
 if use_parallel:
     import mfem.par as mfem
@@ -33,9 +25,14 @@ def eval_curl(gfr, gfi=None):
     '''
     evaluate curl, gfr/gfi is supposed to be Et
     '''
-    fes = gfr.FESpace()
+    if use_parallel:
+        fes = gfr.ParFESpace()
+        mesh = fes.GetParMesh()
+    else:
+        fes = gfr.FESpace()
+        mesh = fes.GetMesh()
+
     ordering = fes.GetOrdering()
-    mesh = fes.GetMesh()
     vdim = 1
     sdim = mesh.SpaceDimension()
     p = fes.GetOrder(0)
@@ -57,33 +54,22 @@ def eval_curl(gfr, gfi=None):
     else:
         bi = None
 
-    if isMFEM42:
-        # this is meant for adjustment only for MFEM4.2.
-        # it is confirmed not needed in 4.3 (and probably later version of 4.2)
-        arr = br.GetDataArray()
-        scale = np.zeros(len(arr))
-
-        for ii in range(rts.GetNE()):
-            trans = rts.GetElementTransformation(ii)
-            dofs = rts.GetElementDofs(ii)
-            scale[dofs] = trans.Weight()
-
-        brr = br.GetDataArray()
-        brr /= scale
-        if bi is not None:
-            bii = bi.GetDataArray()
-            bii /= scale
-
-    return br, bi, rts
+    # Keep both the space and its finite-element collection alive.
+    return br, bi, (rts, rt_coll)
 
 
 def eval_grad(gfr, gfi=None):
     '''
     evaluate grad
     '''
-    fes = gfr.FESpace()
+    if use_parallel:
+        fes = gfr.ParFESpace()
+        mesh = fes.GetParMesh()
+    else:
+        fes = gfr.FESpace()
+        mesh = fes.GetMesh()
+
     ordering = fes.GetOrdering()
-    mesh = fes.GetMesh()
     vdim = 1
     sdim = mesh.SpaceDimension()
     p = fes.GetOrder(0)
@@ -106,5 +92,5 @@ def eval_grad(gfr, gfi=None):
         grad.Mult(gfi, bi)
     else:
         bi = None
-    # needs to return rts to prevent rts to be collected.
-    return br, bi, rts
+    # Keep both the space and its finite-element collection alive.
+    return br, bi, (rts, rt_coll)
