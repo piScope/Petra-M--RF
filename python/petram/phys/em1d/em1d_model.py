@@ -1,15 +1,15 @@
 '''
 EM1d : 1D Frequency domain Maxwell equation.
 
-    This module is meant to solve 
+    This module is meant to solve
 
-    (curl v, curl u) + (v, e u) 
-           - (v, n x (1/mu curl u)_s = i w (jext, u) 
+    (curl v, curl u) + (v, e u)
+           - (v, n x (1/mu curl u)_s = i w (jext, u)
 
     in 1D. x is the direction of the wave propagation.
     Ex, Ey, Ez are treated as L2, H1, H1 elements respectively.
 
-  Domain:   
+  Domain:
      EM1D_Anisotropic : tensor dielectric
      EM1D_Vac         : scalar dielectric
 
@@ -123,12 +123,15 @@ class EM1D(EMPhysModule):
     def dep_vars(self):
         '''
         list of dependent variables, for example.
-           [Et, rEf]      
+           [Et, rEf]
            [Et, rEf, psi]
         '''
         coord = ['x', 'y', 'z']
-        ret = self.dep_vars_base + self.dep_vars_suffix
-        return [ret + x for x in coord]
+        base = self.dep_vars_base + self.dep_vars_suffix
+        ret = [base + x for x in coord]
+        if self._has_div_constraint():
+            ret.append('psi' + self.dep_vars_suffix)
+        return ret
 
     @property
     def der_vars(self):
@@ -138,9 +141,8 @@ class EM1D(EMPhysModule):
 
     @property
     def dep_vars0(self):
-        coord = ['x', 'y', 'z']
-        ret = self.dep_vars_base + self.dep_vars_suffix
-        return [ret + x for x in coord]
+        # Primary solver variables, excluding time derivative fields.
+        return self.dep_vars
 
     @property
     def dep_vars_base(self):
@@ -149,26 +151,32 @@ class EM1D(EMPhysModule):
 
     def get_fec_type(self, idx):
         '''
-        H1 
+        H1
         H1v2 (vector dim)
         ND
         RT
         '''
         if self.use_h1_x:
-            values = ['H1', 'H1', 'H1']
+            values = ['H1', 'H1', 'H1', 'H1']
         else:
-            values = ['L2', 'H1', 'H1']
+            values = ['L2', 'H1', 'H1', 'H1']
         return values[idx]
 
     def get_fec(self):
         v = self.dep_vars
         if self.use_h1_x:
-            return [(v[0], 'H1_FECollection'),
-                    (v[1], 'H1_FECollection'),
-                    (v[2], 'H1_FECollection'), ]
-        return [(v[0], 'L2_FECollection'),
-                (v[1], 'H1_FECollection'),
-                (v[2], 'H1_FECollection'), ]
+            ret = [(v[0], 'H1_FECollection'),
+                   (v[1], 'H1_FECollection'),
+                   (v[2], 'H1_FECollection')]
+        else:
+            ret = [(v[0], 'L2_FECollection'),
+                   (v[1], 'H1_FECollection'),
+                   (v[2], 'H1_FECollection')]
+
+        if self._has_div_constraint():
+           ret.append((v[3], 'H1_FECollection') )
+
+        return ret
 
     def fec_order(self, idx):
         self.vt_order.preprocess_params(self)
@@ -180,11 +188,10 @@ class EM1D(EMPhysModule):
             return self.order
 
     def _has_div_constraint(self):
+        from .em1d_div import EM1D_Div
+        for mm in self['Domain'].iter_enabled():
+           if isinstance(mm, EM1D_Div): return True
         return False
-        # from .em1d_div import EM1D_Div
-        # for mm in self['Domain'].iter_enabled():
-        #    if isinstance(mm, EM1D_Div): return True
-        # return False
 
     def attribute_set(self, v):
         v = super(EM1D, self).attribute_set(v)

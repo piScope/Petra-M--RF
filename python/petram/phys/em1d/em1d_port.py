@@ -277,7 +277,7 @@ class EM1D_Port(EM1D_Bdry):
                             mfem.BoundaryLFIntegrator)
 
     def has_extra_DoF(self, kfes):
-        if kfes == 0:
+        if kfes in (0, 3):
             return False
         else:
             return True

@@ -157,23 +157,29 @@ class EM1D_Anisotropic(EM1D_Vac):
     #nlterms = ['epsilonr']
 
     def get_coeffs2(self, r, c):
-        freq, omega = self.get_root_phys().get_freq_omega()
-        cnorm = self.get_root_phys().get_coeff_norm()
-
-        e, m, s, ky, kz = self.vt.make_value_or_expression(self)
-
-        ind_vars = self.get_root_phys().ind_vars
-        l = self._local_ns
-        g = self._global_ns
-
-        coeff1 = Epsilon_Coeff(e, ind_vars, l, g, omega, cnorm)
-        coeff2 = Mu_Coeff(m, ind_vars, l, g, omega, cnorm)
-        coeff3 = Sigma_Coeff(s, ind_vars, l, g, omega, cnorm)
+        coeff1, coeff2, coeff3, ky, kz = self.jited_coeff
 
         ec = coeff1[r, c]
         sc = coeff3[r, c]
 
         return ec, sc, ky, kz
+
+    def get_coeffs(self):
+        """
+        Return full tensor epsilon, sigma and scalar mu, plus ky, kz.
+        """
+        phys = self.get_root_phys()
+        freq, omega = phys.get_freq_omega()
+        cnorm = phys.get_coeff_norm()
+        e, m, s, ky, kz = self.vt.make_value_or_expression(self)
+
+        ec = Epsilon_Coeff(e, phys.ind_vars, self._local_ns, self._global_ns,
+                           omega, cnorm)
+        mc = SCoeff([m], phys.ind_vars, self._local_ns, self._global_ns,
+                    return_complex=True, scale=mu0/cnorm)
+        sc = Sigma_Coeff(s, phys.ind_vars, self._local_ns, self._global_ns,
+                         omega, cnorm)
+        return ec, mc, sc, ky, kz
 
     def add_bf_contribution(self, engine, a, real=True, kfes=0):
 

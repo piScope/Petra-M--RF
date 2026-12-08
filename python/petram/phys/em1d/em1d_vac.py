@@ -117,6 +117,10 @@ class EM1D_Vac(EM1D_Domain):
     vt = Vtable(data)
     #nlterms = ['epsilonr']
 
+    def __init__(self, **kwargs):
+        super(EM1D_Vac, self).__init__(**kwargs)
+        self._jited_coeff = None
+
     def has_bf_contribution(self, kfes):
         if kfes == 0:
             return True
@@ -143,11 +147,20 @@ class EM1D_Vac(EM1D_Domain):
                 (0, 2, 1, 1),
                 (2, 0, 1, 1), ]
 
-    def add_bf_contribution(self, engine, a, real=True, kfes=0,
-                            ecsc=None):
-        freq, omega = self.get_root_phys().get_freq_omega()
-        cnorm = self.get_root_phys().get_coeff_norm()
+    @property
+    def jited_coeff(self):
+        return self._jited_coeff
 
+    def compile_coeffs(self):
+        self._jited_coeff = self.get_coeffs()
+
+    def get_coeffs(self):
+        """
+        Return full scalar epsilon, mu, sigma coefficients and ky, kz.
+        """
+        phys = self.get_root_phys()
+        freq, omega = phys.get_freq_omega()
+        cnorm = phys.get_coeff_norm()
         e, m, s, ky, kz = self.vt.make_value_or_expression(self)
         if not isinstance(e, str):
             e = str(e)
@@ -156,20 +169,25 @@ class EM1D_Vac(EM1D_Domain):
         if not isinstance(s, str):
             s = str(s)
 
+        ec = Epsilon(e, phys.ind_vars, self._local_ns, self._global_ns,
+                     omega=omega, cnorm=cnorm)
+        mc = SCoeff([m], phys.ind_vars, self._local_ns, self._global_ns,
+                    return_complex=True, scale=mu0/cnorm)
+        sc = Sigma(s, phys.ind_vars, self._local_ns, self._global_ns,
+                   omega=omega, cnorm=cnorm)
+        return ec, mc, sc, ky, kz
+
+    def add_bf_contribution(self, engine, a, real=True, kfes=0,
+                            ecsc=None):
+        ec, mc, sc, ky, kz = self.jited_coeff
+
         txt = ["Ex in ", "Ey in ", "Ez in "][kfes]
         if real:
             dprint1("Add BF contribution(real) " + txt + str(self._sel_index))
         else:
             dprint1("Add BF contribution(imag)" + txt + str(self._sel_index))
 
-        if ecsc is None:
-            sc = Sigma(s, self.get_root_phys().ind_vars,
-                       self._local_ns, self._global_ns,
-                       omega=omega, cnorm=cnorm)
-            ec = Epsilon(e, self.get_root_phys().ind_vars,
-                                self._local_ns, self._global_ns,
-                              omega=omega, cnorm=cnorm)
-        else:
+        if ecsc is not None:
             # anistropic case...
             ec, sc = ecsc
 
@@ -179,17 +197,15 @@ class EM1D_Vac(EM1D_Domain):
                             mfem.MassIntegrator)
         self.add_integrator(engine, 'sigma', ec, a.AddDomainIntegrator,
                             mfem.MassIntegrator)
+        inv_mu = mc**(-1)
         if kfes == 0:  # Ex
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                            self._local_ns, self._global_ns,
-                            factor = ky**2 + kz**2, cnorm=cnorm)
+            imu = inv_mu*(ky**2 + kz**2)
             
             self.add_integrator(engine, 'mur', imu, a.AddDomainIntegrator,
                                 mfem.MassIntegrator)
 
         elif kfes == 1 or kfes == 2: # Ey and Ez
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                            self._local_ns, self._global_ns, cnorm=cnorm)
+            imu = inv_mu
 
             self.add_integrator(engine, 'mur', imu, a.AddDomainIntegrator,
                                 mfem.DiffusionIntegrator)
@@ -197,9 +213,7 @@ class EM1D_Vac(EM1D_Domain):
             if kfes == 1: fac = kz*kz
             if kfes == 2: fac = ky*ky            
 
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                            self._local_ns, self._global_ns,
-                            factor = fac, cnorm=cnorm)
+            imu = inv_mu*fac
 
             self.add_integrator(engine, 'mur', imu, a.AddDomainIntegrator,
                                 mfem.MassIntegrator)
@@ -213,47 +227,26 @@ class EM1D_Vac(EM1D_Domain):
             dprint1("Add mixed contribution(imag)" + "(" + str(r) + "," + str(c) + ')'
                     + str(self._sel_index))
 
-        freq, omega = self.get_root_phys().get_freq_omega()
-        cnorm = self.get_root_phys().get_coeff_norm()
-
-        e, m, s, ky, kz = self.vt.make_value_or_expression(self)
-
-        if not isinstance(e, str):
-            e = str(e)
-        if not isinstance(m, str):
-            m = str(m)
-        if not isinstance(s, str):
-            s = str(s)
+        ec, mc, sc, ky, kz = self.jited_coeff
+        inv_mu = mc**(-1)
 
         if r == 0 and c == 1:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=1j*ky, cnorm=cnorm)
+            imu = inv_mu*(1j*ky)
             itg = mfem.MixedScalarDerivativeIntegrator
         elif r == 0 and c == 2:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=1j*kz, cnorm=cnorm)
+            imu = inv_mu*(1j*kz)
             itg = mfem.MixedScalarDerivativeIntegrator
         elif r == 1 and c == 0:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=1j*ky, cnorm=cnorm)
+            imu = inv_mu*(1j*ky)
             itg = mfem.MixedScalarWeakDerivativeIntegrator
         elif r == 1 and c == 2:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=-ky*kz, cnorm=cnorm)
+            imu = inv_mu*(-ky*kz)
             itg = mfem.MixedScalarMassIntegrator
         elif r == 2 and c == 0:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=1j*kz, cnorm=cnorm)
+            imu = inv_mu*(1j*kz)
             itg = mfem.MixedScalarWeakDerivativeIntegrator
         elif r == 2 and c == 1:
-            imu = InvMu(m,  self.get_root_phys().ind_vars,
-                        self._local_ns, self._global_ns,
-                        factor=-ky*kz, cnorm=cnorm)
+            imu = inv_mu*(-ky*kz)
             itg = mfem.MixedScalarMassIntegrator
         else:
             assert False, "Something is wrong..if it comes here;D"
