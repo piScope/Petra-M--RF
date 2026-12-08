@@ -90,6 +90,8 @@ class EM3D_Port(EM3D_Bdry):
         v['isTimeDependent_RHS'] = True
         v['ref_pt'] = '1'
         v['fixed_total_field'] = False
+        v['intorder_a'] = 2
+        v['intorder_b'] = 2
         return v
 
     def panel1_param(self):
@@ -99,14 +101,16 @@ class EM3D_Port(EM3D_Bdry):
                  ["m/n", ','.join(str(x) for x in self.mn), 0, {}],
                  ["ref. pt.", "", 0, {}],
                  ["fixed excitaiton", True, 3, {"text": ""}],] +
-                self.vt.panel_param(self))
+                self.vt.panel_param(self) +
+                [["int. order (a, b)", "", 0, {}]])
 
     def get_panel1_value(self):
         return ([str(self.port_idx),
                  self.mode, ','.join(str(x) for x in self.mn),
                  self.ref_pt,
                  self.fixed_total_field] +
-                self.vt.get_panel_value(self))
+                self.vt.get_panel_value(self) +
+                [str(self.intorder_a) + "," + str(self.intorder_b)])
 
     def import_panel1_value(self, v):
         self.port_idx = v[0]
@@ -114,7 +118,23 @@ class EM3D_Port(EM3D_Bdry):
         self.mn = [int(x) for x in v[2].split(',')]
         self.ref_pt = v[3]
         self.fixed_total_field = v[4]
-        self.vt.import_panel_value(self, v[5:])
+        self.vt.import_panel_value(self, v[5:-1])
+        self.intorder_a, self.intorder_b = [int(x) for x in v[-1].split(',')]
+
+    def panel1_tip(self):
+        return [
+            "ID of port. This has to be unique among all ports",
+            "Excitation mode",
+            "m/n parameter in analytical port expression",
+            "Reference point. Used in circular port definition to define the reference angle",
+            "Fixed excitation treats the field excitation as essential BC",
+            "Incoming wave [W]",
+            "Incoming wave phase [deg]",
+            "Relative permittivity of the port medium",
+            "Relative permeability of the port medium",
+            "Integration order for magnetic-field port integrals: a*p + b, where p "
+            "is the polynomial order. Enter integers a,b (default: 2,2)."
+        ]
 
     def panel4_param(self):
         ll = super(EM3D_Port, self).panel4_param()
@@ -253,7 +273,8 @@ class EM3D_Port(EM3D_Bdry):
                     m=self.mn[0], n=self.mn[1])
         Ht = self.restrict_coeff(Ht, engine, vec=True)
 
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht)
+        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
+            Ht, self.intorder_a, self.intorder_b)
         b.AddBoundaryIntegrator(intg)
 
     def has_extra_DoF(self, kfes):
@@ -310,14 +331,16 @@ class EM3D_Port(EM3D_Bdry):
         Ht1 = C_jwHt(3, self, real=True, eps=eps, mur=mur, cnorm=cnorm,
                      m= self.mn[0], n=self.mn[1])
         Ht2 = self.restrict_coeff(Ht1, engine, vec=True)
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht2)
+        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
+            Ht2, self.intorder_a, self.intorder_b)
         lf1.AddBoundaryIntegrator(intg)
         lf1.Assemble()
         lf1i = engine.new_lf(fes)
         Ht3 = C_jwHt(3, self, real=False, eps=eps, mur=mur, cnorm=cnorm,
                      m= self.mn[0], n=self.mn[1])
         Ht4 = self.restrict_coeff(Ht3, engine, vec=True)
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht4)
+        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
+            Ht4, self.intorder_a, self.intorder_b)
         lf1i.AddBoundaryIntegrator(intg)
         lf1i.Assemble()
 
