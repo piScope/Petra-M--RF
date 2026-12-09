@@ -80,7 +80,7 @@ class E_port(mfem.PyCoefficient):
         kc2 = k**2 - ky**2 - kz**2
         if kc2 < 0:
             kc2 = complex(kc2)
-            #raise ValueError('Mode does not propagate')
+            # raise ValueError('Mode does not propagate')
         beta = np.sqrt(kc2)
         dprint1("propagation constant:" + str(beta))
         Ey, Ez = amp
@@ -117,7 +117,7 @@ class jwH_port(mfem.PyCoefficient):
         if kc2 < 0:
             dprint1('Mode does not propagate !!!')
             kc2 = complex(kc2)
-            #raise ValueError('Mode does not propagate')
+            # raise ValueError('Mode does not propagate')
 
         norm = -bdry.norm  # norm is INWARD propagation
         beta = np.sqrt(kc2) * norm
@@ -241,15 +241,7 @@ class EM1D_Port(EM1D_Bdry):
             self.norm = -1.
 
     def has_lf_contribution(self, kfes):
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur, ky, kz = self.vt.make_value_or_expression(
-            self)
-        if kfes == 1:
-            return inc_amp[0] != 0
-        elif kfes == 2:
-            return inc_amp[1] != 0
-        else:
-            return False
+        return kfes in (1, 2)
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
         if kfes == 0:
@@ -277,24 +269,22 @@ class EM1D_Port(EM1D_Bdry):
                             mfem.BoundaryLFIntegrator)
 
     def has_extra_DoF(self, kfes):
-        if kfes in (0, 3):
-            return False
-        else:
-            return True
+        return kfes in (1, 2)
 
     def get_extra_NDoF(self):
         return 1
 
-    def extra_DoF_name2(self, kfes=0):
-        '''
-        default DoF name
-        '''
-        if kfes == 0:
-            assert False, "should not come here"
-        elif kfes == 1:
-            return self.get_root_phys().dep_vars[1]+"_port"+str(self.port_idx)
-        elif kfes == 2:
-            return self.get_root_phys().dep_vars[2]+"_port"+str(self.port_idx)
+    def extra_names_len(self):
+        return 2
+
+    def extra_has_crosscoupling(self):
+        return True
+
+    def extra_DoF_name2(self, iextra=0):
+        """
+        Return the y or z amplitude name by extra-variable index.
+        """
+        return self.get_root_phys().dep_vars[iextra+1]+"_port"+str(self.port_idx)
 
     def get_probes(self):
         return [self.get_root_phys().dep_vars[1]+"_port"+str(self.port_idx),
@@ -305,13 +295,13 @@ class EM1D_Port(EM1D_Bdry):
         name = self.name()+'_' + str(self.port_idx)
         sol_extra[name] = sol.toarray()
 
-    def add_extra_contribution(self, engine, **kwargs):
+    def add_extra_contribution(self, engine, kfes=0, extra_name=None, **kwargs):
 
         from mfem.common.chypre import LF2PyVec
 
-        kfes = kwargs.pop('kfes', 0)
-        if kfes == 0:
-            return
+        iextra = [self.extra_DoF_name2(i)
+                  for i in range(self.extra_names_len())].index(extra_name)
+
         dprint1("Add Extra contribution" + str(self._sel_index))
 
         self.vt.preprocess_params(self)
@@ -320,7 +310,9 @@ class EM1D_Port(EM1D_Bdry):
 
         fes = engine.get_fes(self.get_root_phys(), kfes)
         d = "y" if kfes == 1 else "z"
-        inc_amp0 = (1, 0) if kfes == 1 else (0, 1)
+
+        inc_amp0 = (1, 0) if iextra == 0 else (0, 1)
+
         lf1 = engine.new_lf(fes)
         Ht = jwH_port(self, real=True, amp=inc_amp0,  eps=eps,
                       mur=mur, ky=ky, kz=kz,  direction=d)  # , normalize=True)
@@ -340,7 +332,12 @@ class EM1D_Port(EM1D_Bdry):
         from mfem.common.chypre import LF2PyVec, PyVec2PyMat, Array2PyVec, IdentityPyMat
 
         v1 = LF2PyVec(lf1, lf1i)
-        #v1 *= -1
+        v1 = PyVec2PyMat(v1)
+
+        # Only the matching electric trace defines this amplitude. Cross
+        # responses contribute its magnetic forcing to the other field.
+        if kfes != iextra+1:
+            return (v1, None, None, None, False)
 
         lf2 = engine.new_lf(fes)
         Et = E_port(self, real=True, amp=inc_amp0,  eps=eps,
@@ -366,7 +363,6 @@ class EM1D_Port(EM1D_Bdry):
         v2 *= 1/weight
 
         # convert to a matrix form
-        v1 = PyVec2PyMat(v1)
         v2 = PyVec2PyMat(v2.transpose())
         t4 = Array2PyVec(t4)
         t3 = IdentityPyMat(1, diag=-1)
