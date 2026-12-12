@@ -33,3 +33,7 @@ requires = [
 [tool.setuptools]
 # ...
 package-dir = {"" = "python"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests/test_examples.py"]
+pythonpath = ["python"]
