@@ -1,0 +1,200 @@
+{
+  "format_version": 1,
+  "model": {
+    "name": "Root",
+    "class": "petram.mfem_model.MFEM_ModelRoot",
+    "attributes": {
+      "model_path": "'/home/shiraiwa/src/TwoPiTest/piscope_projects'",
+      "pkg_versions": "{'petram_extraphysnumba': '25.11.28', 'petram_extraphys': '25.11.28', 'petram_dpg': '26.6.29', 'petram_rfp': '26.12.3', 'petram_rf': '26.12.9', 'petram_ds': '1.4.0', 'petram': '26.12.9', 'petram_whp': '25.11.28'}",
+      "root_path": "'/tmp/piscope_shiraiwa/bastet01.pid232736/.###ifigure_home_shiraiwa_src_TwoPiTest_piscope_projects_em3d_periodic2.pfz/proj/model1/mfem'"
+    },
+    "children": [
+      {
+        "name": "General",
+        "class": "petram.mfem_model.MFEM_GeneralRoot",
+        "attributes": {
+          "ns_name": "'global'"
+        }
+      },
+      {
+        "name": "Geometry",
+        "class": "petram.mfem_model.MFEM_GeomRoot"
+      },
+      {
+        "name": "Mesh",
+        "class": "petram.mfem_model.MFEM_MeshRoot",
+        "children": [
+          {
+            "name": "MFEMMesh1",
+            "class": "petram.mesh.mesh_model.MFEMMesh",
+            "children": [
+              {
+                "name": "Mesh3D",
+                "class": "petram.mesh.mesh_model.Mesh3D",
+                "attributes": {
+                  "xlength_txt": "'0.25, 0.5, 0.5'",
+                  "xnsegs_txt": "'13, 25, 25'",
+                  "ylength_txt": "'0.1'",
+                  "ynsegs_txt": "'4'",
+                  "zlength_txt": "'4'"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Phys",
+        "class": "petram.mfem_model.MFEM_PhysRoot",
+        "children": [
+          {
+            "name": "EM3D1",
+            "class": "petram.phys.em3d.em3d_model.EM3D",
+            "attributes": {
+              "order_txt": "'order'"
+            },
+            "children": [
+              {
+                "name": "Domain",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefDomain",
+                "children": [
+                  {
+                    "name": "Vac1",
+                    "class": "petram.phys.em3d.em3d_vac.EM3D_Vac",
+                    "attributes": {
+                      "epsilonr_txt": "'eps2'",
+                      "mur_txt": "'mu2'",
+                      "sel_index_txt": "'1'",
+                      "sigma_txt": "'0.0'"
+                    },
+                    "children": [
+                      {
+                        "name": "LinearPML1",
+                        "class": "petram.phys.em3d.em3d_pml.EM3D_LinearPML",
+                        "attributes": {
+                          "ref_point": "'6'",
+                          "s_order_txt": "'1.0'",
+                          "stretch_dir": "[True, False, False]",
+                          "stretch_txt": "'(2+2j)'"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "name": "Vac3",
+                    "class": "petram.phys.em3d.em3d_vac.EM3D_Vac",
+                    "attributes": {
+                      "epsilonr_txt": "'eps2'",
+                      "mur_txt": "'mu2'",
+                      "sel_index_txt": "'2'",
+                      "sigma_txt": "'0j'"
+                    }
+                  },
+                  {
+                    "name": "Vac2",
+                    "class": "petram.phys.em3d.em3d_vac.EM3D_Vac",
+                    "attributes": {
+                      "epsilonr_txt": "'(1+0j)'",
+                      "mur_txt": "'(1+0j)'",
+                      "sel_index_txt": "'3'",
+                      "sigma_txt": "'0j'"
+                    }
+                  },
+                  {
+                    "name": "Div1",
+                    "class": "petram.phys.em3d.em3d_div.EM3D_Div",
+                    "attributes": {
+                      "enabled": "False",
+                      "sel_index_txt": "'all'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Boundary",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefBdry",
+                "children": [
+                  {
+                    "name": "E1",
+                    "class": "petram.phys.em3d.em3d_e.EM3D_E",
+                    "attributes": {
+                      "E_y_txt": "'=1*exp(1j*k1y*y + 1j*k1z*z)'",
+                      "sel_index_txt": "'4'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Pair",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefPair",
+                "children": [
+                  {
+                    "name": "Floquet1",
+                    "class": "petram.phys.em3d.em3d_floquet.EM3D_Floquet",
+                    "attributes": {
+                      "dphase_txt": "'k1y*0.1*180/pi'",
+                      "map_to_v": "'z'",
+                      "sel_index_txt": "'8, 9, 10'",
+                      "src_index_txt": "'5, 6, 7'"
+                    }
+                  },
+                  {
+                    "name": "Floquet2",
+                    "class": "petram.phys.em3d.em3d_floquet.EM3D_Floquet",
+                    "attributes": {
+                      "dphase_txt": "'k1z*0.1*180/pi'",
+                      "sel_index_txt": "'14, 15, 16'",
+                      "src_index_txt": "'11, 12, 13'"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "InitialValue",
+        "class": "petram.mfem_model.MFEM_InitRoot"
+      },
+      {
+        "name": "PostProcess",
+        "class": "petram.mfem_model.MFEM_PostProcessRoot"
+      },
+      {
+        "name": "Solver",
+        "class": "petram.mfem_model.MFEM_SolverRoot",
+        "children": [
+          {
+            "name": "SolveStep1",
+            "class": "petram.solver.solver_model.SolveStep",
+            "children": [
+              {
+                "name": "Stationary1",
+                "class": "petram.solver.std_solver_model.StdSolver",
+                "attributes": {
+                  "phys_model": "'EM3D1'"
+                },
+                "children": [
+                  {
+                    "name": "SuperLU1",
+                    "class": "petram.solver.superlu_model.SuperLU",
+                    "attributes": {
+                      "col_permute_txt": "'METIS'",
+                      "enabled": "False",
+                      "superlu_backend": "'SuperLU_DIST'"
+                    }
+                  },
+                  {
+                    "name": "MUMPS1",
+                    "class": "petram.solver.mumps_model.MUMPS"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
