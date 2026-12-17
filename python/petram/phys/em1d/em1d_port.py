@@ -52,6 +52,11 @@ data = (('inc_amp', VtableElement('inc_amp', type='complex',
                               default=1.0,
                               no_func=True,
                               tip="relative permeability")),
+        ('sigma', VtableElement('sigma', type='complex',
+                                guilabel='sigma (S/m)',
+                                default=0.0,
+                                no_func=True,
+                                tip="conductivity of the port medium (S/m)")),
         ('ky', VtableElement('ky', type='float',
                              guilabel='ky',
                              default=0.,
@@ -68,20 +73,31 @@ def bdry_constraints():
     return [EM1D_Port]
 
 
+def outgoing_beta(omega, eps, mur, sigma, ky, kz):
+    """
+    Select the outward decaying or outward power-carrying passive mode.
+    """
+    epsilon = epsilon0*eps + 1j*sigma/omega
+    beta = np.sqrt(complex(omega**2*mu0*mur*epsilon - ky**2 - kz**2))
+    if beta == 0:
+        raise ValueError("EM1D port at exact cutoff is not supported")
+    # Fields vary as exp(i*beta*s), with s increasing into the exterior.
+    # In a lossless double-negative medium, outward energy has beta < 0.
+    if beta.imag < 0 or (beta.imag == 0 and (beta/mur).real < 0):
+        beta = -beta
+    return beta
+
+
 class E_port(mfem.PyCoefficient):
     def __init__(self, bdry, real=True, amp=(1.0, 0.0),  eps=1.0,
-                 mur=1.0, ky=0.0, kz=0.0, direction="y", normalize=False):
+                 mur=1.0, ky=0.0, kz=0.0, direction="y", normalize=False,
+                 sigma=0.0):
 
         mfem.PyCoefficient.__init__(self)
         self.real = real
         freq, omega = bdry.get_root_phys().get_freq_omega()
 
-        k = omega*np.sqrt(eps*epsilon0 * mur*mu0)
-        kc2 = k**2 - ky**2 - kz**2
-        if kc2 < 0:
-            kc2 = complex(kc2)
-            # raise ValueError('Mode does not propagate')
-        beta = np.sqrt(kc2)
+        beta = outgoing_beta(omega, eps, mur, sigma, ky, kz)
         dprint1("propagation constant:" + str(beta))
         Ey, Ez = amp
         Ex = -(Ey*ky + Ez*kz)/beta
@@ -105,22 +121,15 @@ class E_port(mfem.PyCoefficient):
 
 class jwH_port(mfem.PyCoefficient):
     def __init__(self, bdry, real=True, amp=(1.0, 0.0),  eps=1.0,
-                 mur=1.0, ky=0.0, kz=0.0, direction="y", normalize=False):
+                 mur=1.0, ky=0.0, kz=0.0, direction="y", normalize=False,
+                 sigma=0.0):
         mfem.PyCoefficient.__init__(self)
         self.real = real
         freq, omega = bdry.get_root_phys().get_freq_omega()
         cnorm = bdry.get_root_phys().get_coeff_norm()
 
-        k = omega*np.sqrt(eps*epsilon0 * mur*mu0)
-        kc2 = k**2 - ky**2 - kz**2
-
-        if kc2 < 0:
-            dprint1('Mode does not propagate !!!')
-            kc2 = complex(kc2)
-            # raise ValueError('Mode does not propagate')
-
         norm = -bdry.norm  # norm is INWARD propagation
-        beta = np.sqrt(kc2) * norm
+        beta = outgoing_beta(omega, eps, mur, sigma, ky, kz) * norm
         dprint1("propagation constant:" + str(beta))
         Ey, Ez = amp
         Ex = -(Ey*ky + Ez*kz)/beta
@@ -211,7 +220,7 @@ class EM1D_Port(EM1D_Bdry):
         '''
         try:
             self.vt.preprocess_params(self)
-            inc_amp, inc_phase, eps, mur, ky, kz = self.vt.make_value_or_expression(
+            inc_amp, inc_phase, eps, mur, sigma, ky, kz = self.vt.make_value_or_expression(
                 self)
             self.inc_amp = inc_amp
             self.inc_phase = inc_phase
@@ -254,7 +263,7 @@ class EM1D_Port(EM1D_Bdry):
             dprint1("Add LF contribution(imag)" + txt + str(self._sel_index))
 
         self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur, ky, kz = self.vt.make_value_or_expression(
+        inc_amp, inc_phase, eps, mur, sigma, ky, kz = self.vt.make_value_or_expression(
             self)
 
         inc_wave = np.array(inc_amp) * np.exp(1j*inc_phase/180.*np.pi)
@@ -263,7 +272,7 @@ class EM1D_Port(EM1D_Bdry):
         # note for the right hand side, we multiple -1 to ampulitude
 
         coeff = jwH_port(self, real=real, amp=inc_wave,  eps=eps,
-                         mur=mur, ky=ky, kz=kz,  direction=d)
+                         mur=mur, sigma=sigma, ky=ky, kz=kz,  direction=d)
         self.add_integrator(engine, 'inc_amp', coeff,
                             b.AddBoundaryIntegrator,
                             mfem.BoundaryLFIntegrator)
@@ -305,7 +314,7 @@ class EM1D_Port(EM1D_Bdry):
         dprint1("Add Extra contribution" + str(self._sel_index))
 
         self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur, ky, kz = self.vt.make_value_or_expression(
+        inc_amp, inc_phase, eps, mur, sigma, ky, kz = self.vt.make_value_or_expression(
             self)
 
         fes = engine.get_fes(self.get_root_phys(), kfes)
@@ -315,7 +324,7 @@ class EM1D_Port(EM1D_Bdry):
 
         lf1 = engine.new_lf(fes)
         Ht = jwH_port(self, real=True, amp=inc_amp0,  eps=eps,
-                      mur=mur, ky=ky, kz=kz,  direction=d)  # , normalize=True)
+                      mur=mur, sigma=sigma, ky=ky, kz=kz,  direction=d)  # , normalize=True)
         Ht = self.restrict_coeff(Ht, engine)
         intg = mfem.BoundaryLFIntegrator(Ht)
         lf1.AddBoundaryIntegrator(intg)
@@ -323,7 +332,7 @@ class EM1D_Port(EM1D_Bdry):
 
         lf1i = engine.new_lf(fes)
         Ht = jwH_port(self, real=False, amp=inc_amp0,  eps=eps,
-                      mur=mur, ky=ky, kz=kz,  direction=d)  # , normalize=True)
+                      mur=mur, sigma=sigma, ky=ky, kz=kz,  direction=d)  # , normalize=True)
         Ht = self.restrict_coeff(Ht, engine)
         intg = mfem.BoundaryLFIntegrator(Ht)
         lf1i.AddBoundaryIntegrator(intg)
@@ -341,7 +350,7 @@ class EM1D_Port(EM1D_Bdry):
 
         lf2 = engine.new_lf(fes)
         Et = E_port(self, real=True, amp=inc_amp0,  eps=eps,
-                    mur=mur, ky=ky, kz=kz,  direction=d)  # , normalize=True)
+                    mur=mur, sigma=sigma, ky=ky, kz=kz,  direction=d)  # , normalize=True)
 
         Et = self.restrict_coeff(Et, engine)
         intg = mfem.DomainLFIntegrator(Et)

@@ -94,14 +94,16 @@ def measure_solution(engine, phys, example):
     _, omega = phys.get_freq_omega()
 
     port = phys['Boundary']['Port1']
-    amp, phase, port_eps, port_mu, port_ky, port_kz = (
+    amp, phase, port_eps, port_mu, port_sigma, port_ky, port_kz = (
         port.vt.make_value_or_expression(port))
+    assert port_sigma == 0
     np.testing.assert_allclose([port_eps, port_mu, port_ky, port_kz],
                                [eps1, mu1, ky, kz])
     amp = np.asarray(amp)*np.exp(1j*np.deg2rad(phase))
     right_port = phys['Boundary']['Port2']
-    right_amp, _, port_eps, port_mu, port_ky, port_kz = (
+    right_amp, _, port_eps, port_mu, port_sigma, port_ky, port_kz = (
         right_port.vt.make_value_or_expression(right_port))
+    assert port_sigma == 0
     np.testing.assert_array_equal(right_amp, [0, 0])
 
     beta1 = np.sqrt(omega**2*epsilon0*mu0*eps1*mu1 - ky**2 - kz**2)
