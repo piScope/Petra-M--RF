@@ -139,15 +139,17 @@ class EM3D_Port(EM3D_Bdry):
         """
         import wx
         from functools import partial
+        from petram.phys.common.rf_port_gui import PortForwardPowerSummary, PortPowerPanel
+
+        forward_power = partial(self._panel_forward_power, choice)
 
         if choice in self.fundamental_modes:
-            from petram.phys.common.rf_port_gui import PortPowerPanel
-
             power = self.vt.panel_param(self, keys=['inc_amp'])
             power[0][0] = 'Power'
             phase = self.vt.panel_param(self, keys=['inc_phase'])[0]
             phase[0] = 'Phase [deg]'
-            return [[None, None, 99, {'UI': PortPowerPanel, 'elp': power}],
+            return [[None, None, 99, {'UI': PortPowerPanel, 'elp': power,
+                                    'forward_power': forward_power}],
                     phase,
                     [None, self.fixed_total_field, 3, {'text': 'Fixed excitation'}]]
 
@@ -155,6 +157,8 @@ class EM3D_Port(EM3D_Bdry):
                   'Real forward [W]', 'Phases [deg]')
         rows = [[label, '--', 0, {'style': wx.TE_READONLY | wx.BORDER_NONE}]
                 for label in labels]
+        rows[3] = ['Real forward [W]', '--', 99, {'UI': PortForwardPowerSummary,
+                                                'forward_power': forward_power}]
         rows.append([None, None, 141, {'label': 'Select modes...', 'noexpand': True,
                                       'func': partial(self.on_select_modes, choice)}])
         return rows
@@ -191,6 +195,38 @@ class EM3D_Port(EM3D_Bdry):
         return [' '.join(retained) or '--', ' '.join(incoming) or '--',
                 '; '.join(excitation[label]['power'] for label in incoming) or '--', '--',
                 '; '.join(excitation[label]['phase'] for label in incoming) or '--', None]
+
+    def _forward_power_text(self, candidate, expression):
+        if candidate.forward_fraction is None:
+            return '--'
+        try:
+            power = abs(complex(self.eval_phys_expr(str(expression), 'incident power')[0]))
+        except (ArithmeticError, ValueError, NameError, TypeError, SyntaxError):
+            return '--'
+        return f'{power*candidate.forward_fraction:.6g}' if np.isfinite(power) else '--'
+
+    def _panel_forward_power(self, choice, widget):
+        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
+
+        if self.mode != choice or self._global_ns is None:
+            return '--'
+        owner = widget.GetTopLevelParent().GetParent()
+        engine = getattr(owner, 'engine', None)
+        mesh = None if engine is None else engine.get_mesh(mm=self)
+        if mesh is None or hasattr(mesh, 'GetComm'):
+            return '--'
+        try:
+            labels = self._retained_labels()
+            _, _, candidates = analyze_portmodes(self, mesh, labels=labels)
+        except (ArithmeticError, ValueError, NameError, TypeError, SyntaxError):
+            return '--'
+        if choice in self.fundamental_modes:
+            power, = self.vt.get_panel_value(self, keys=['inc_amp'])
+            return self._forward_power_text(candidates[0], power)
+
+        excitation = self.mode_settings[choice]['excitation']
+        return '; '.join(f"{mode.label}: {self._forward_power_text(mode, excitation[mode.label]['power'])}"
+                         for mode in candidates)
 
     def on_select_modes(self, choice, event):
         """
@@ -243,7 +279,8 @@ class EM3D_Port(EM3D_Bdry):
                     return enumerate_mode_candidates(geometry, parameters, count)
 
         dialog = PortModeDialog(parent, candidates, settings, title=f'{choice} mode settings',
-                                candidate_provider=provider, diagnostic=diagnostic)
+                                candidate_provider=provider, diagnostic=diagnostic,
+                                forward_power=self._forward_power_text)
         try:
             if dialog.ShowModal() == wx.ID_OK:
                 self.mode_settings[choice] = dialog.GetValue()
@@ -532,8 +569,27 @@ class EM3D_Port(EM3D_Bdry):
                         phase=np.rad2deg(np.angle(amplitude)), cnorm=cnorm,
                         m=self.mn[0], n=self.mn[1])
 
+    @property
+    def has_essential(self):
+        return self.fixed_total_field
+
+    def get_essential_idx(self, kfes):
+        return self._sel_index if self.fixed_total_field and kfes == 0 else []
+
+    def apply_essential(self, engine, gf, kfes, real=False, **kwargs):
+        if not self.get_essential_idx(kfes):
+            return
+        amplitude, = self._incident_amplitudes()
+        electric_real = self._electric_coefficient(True)
+        electric_imag = self._electric_coefficient(False)
+        alpha, beta = ((amplitude.real, -amplitude.imag) if real
+                       else (amplitude.imag, amplitude.real))
+        electric = mfem.VectorSumCoefficient(electric_real, electric_imag, alpha, beta)
+        electric = self.restrict_coeff(electric, engine, vec=True)
+        gf.ProjectBdrCoefficientTangent(electric, self.get_restriction_array(engine))
+
     def has_lf_contribution(self, kfes):
-        return kfes == 0 and np.any(self._incident_amplitudes())
+        return kfes == 0 and not self.fixed_total_field and np.any(self._incident_amplitudes())
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
         for index, amplitude in enumerate(self._incident_amplitudes()):

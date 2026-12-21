@@ -146,6 +146,13 @@ def prepare_frame(origin, axis1, axis2, normal):
     return vectors
 
 
+def modal_admittance(family, omega, epsilon, mu, beta):
+    """
+    Return the tangential magnetic-to-electric admittance of an outgoing mode.
+    """
+    return omega*epsilon/beta if family == 'TM' else beta/(omega*mu)
+
+
 def build_portprofile(geometry, mode, parameters, kc, profile, gradient_integral):
     """
     Build physical fields from a compiled transverse scalar profile/gradient.
@@ -163,7 +170,7 @@ def build_portprofile(geometry, mode, parameters, kc, profile, gradient_integral
     orientation = 1. if np.dot(np.cross(axis1, axis2), normal) > 0 else -1.
     beta = outgoing_beta(omega, epsilon, mu, kc)
     kc2 = kc**2
-    admittance = omega*epsilon/beta if family == 'TM' else beta/(omega*mu)
+    admittance = modal_admittance(family, omega, epsilon, mu, beta)
     power = .5*np.conj(admittance)*gradient_integral
     scale = power_normalization(power)
     is_te, is_tm = family == 'TE', family == 'TM'

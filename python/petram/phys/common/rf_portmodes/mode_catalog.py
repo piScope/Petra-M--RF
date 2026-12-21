@@ -12,11 +12,13 @@ class PortModeCandidate:
 
     Propagating is the lossless-reference classification, supplied by the
     catalog rather than inferred from the complex propagation constant.
+    Forward_fraction is the real part of the unit-magnitude complex power.
     """
 
     label: str
     beta: complex | None = None
     propagating: bool | None = None
+    forward_fraction: float | None = None
 
     @property
     def at_cutoff(self):
@@ -91,7 +93,7 @@ def _candidate_factory(parameters):
     Prepare the shared material factors for candidate classification.
     """
     from math import isfinite
-    from .common import material_parameters, outgoing_beta
+    from .common import material_parameters, modal_admittance, outgoing_beta
 
     omega = parameters.omega
     epsilon, mu = material_parameters(omega, parameters.epsilonr,
@@ -103,7 +105,12 @@ def _candidate_factory(parameters):
         beta = 0j if actual_k2 == kc**2 else outgoing_beta(omega, epsilon, mu, kc)
         if not isfinite(beta.real) or not isfinite(beta.imag):
             raise ValueError(f'{label}: the calculated propagation constant is not finite.')
-        return PortModeCandidate(label, complex(beta), bool(reference_k2 > kc**2))
+        fraction = None
+        if beta != 0:
+            admittance = modal_admittance(parse_mode_label(label).family, omega, epsilon, mu, beta)
+            if admittance != 0:
+                fraction = float((admittance/abs(admittance)).real)
+        return PortModeCandidate(label, complex(beta), bool(reference_k2 > kc**2), fraction)
 
     return candidate
 

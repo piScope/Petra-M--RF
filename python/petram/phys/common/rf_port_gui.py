@@ -10,11 +10,12 @@ from petram.phys.common.rf_portmodes.mode_catalog import is_zero_power
 
 class PortPowerPanel(Panel):
     """
-    Edit nominal power beside a read-only real-forward-power placeholder.
+    Edit nominal power beside a read-only real-forward-power field.
     """
 
     def __init__(self, parent, id, setting):
         super().__init__(parent, id)
+        self.forward_power = setting['forward_power']
         self.input = EditListPanel(self, list=setting['elp'],
                                    call_sendevent=self, edge=0)
         self.real_power = wx.TextCtrl(self, value='--',
@@ -33,7 +34,27 @@ class PortPowerPanel(Panel):
 
     def SetValue(self, value):
         self.input.SetValue([value[0]])
-        self.real_power.SetValue(value[1])
+        self.real_power.ChangeValue(self.forward_power(self))
+
+
+class PortForwardPowerSummary(Panel):
+    """
+    Display per-mode real forward powers in the main multimode panel.
+    """
+
+    def __init__(self, parent, id, setting):
+        super().__init__(parent, id)
+        self.forward_power = setting['forward_power']
+        self.text = wx.TextCtrl(self, value='--', style=wx.TE_READONLY | wx.BORDER_NONE)
+        layout = wx.BoxSizer(wx.HORIZONTAL)
+        layout.Add(self.text, 1, wx.EXPAND)
+        self.SetSizer(layout)
+
+    def GetValue(self):
+        return self.text.GetValue()
+
+    def SetValue(self, value):
+        self.text.ChangeValue(self.forward_power(self))
 
 
 class PortModeDialog(DialogWithWindowList):
@@ -52,7 +73,7 @@ class PortModeDialog(DialogWithWindowList):
                ('Power', 105), ('Phase\n[deg]', 95), ('Real forward\n[W]', 95))
 
     def __init__(self, parent, candidates, settings, title='Multimode port settings',
-                 candidate_provider=None, diagnostic=None):
+                 candidate_provider=None, diagnostic=None, forward_power=None):
         import wx.grid as gridlib
         super().__init__(parent, title=title, size=(1100, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -60,6 +81,7 @@ class PortModeDialog(DialogWithWindowList):
         self.candidates = list(candidates)
         self.candidate_provider = candidate_provider
         self.diagnostic = diagnostic
+        self.forward_power = forward_power
         self._requested_count = settings['candidate_count']
         retained = settings['retained'].split()
         self._edits = {}
@@ -136,7 +158,7 @@ class PortModeDialog(DialogWithWindowList):
                       self._number(mode.beta.real if mode.beta is not None else None),
                       self._number(mode.beta.imag if mode.beta is not None else None),
                       self._number(mode.wavelength), self._number(mode.decay_length),
-                      edit['power'], edit['phase'], '--']
+                      edit['power'], edit['phase'], self._real_power(mode, edit['power'])]
             for column, value in enumerate(values):
                 self.grid.SetCellValue(row, column, value)
                 if mode.at_cutoff or unavailable:
@@ -154,6 +176,9 @@ class PortModeDialog(DialogWithWindowList):
     @staticmethod
     def _number(value):
         return '--' if value is None else f'{value:.6g}'
+
+    def _real_power(self, mode, power):
+        return '--' if self.forward_power is None else self.forward_power(mode, power)
 
     def _status(self):
         if self.diagnostic:
@@ -237,6 +262,10 @@ class PortModeDialog(DialogWithWindowList):
         self.EndModal(wx.ID_OK)
 
     def on_cell_changed(self, event):
+        if event.GetCol() == self.POWER:
+            row = event.GetRow()
+            power = self.grid.GetCellValue(row, self.POWER)
+            self.grid.SetCellValue(row, self.REAL_POWER, self._real_power(self.candidates[row], power))
         self._status()
         event.Skip()
 
