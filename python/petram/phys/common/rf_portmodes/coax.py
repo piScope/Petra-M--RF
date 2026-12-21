@@ -17,6 +17,17 @@ def cutoff_wavenumber(family, m, n, a, b):
     A and b are inner and outer radii. Solve in the dimensionless variable
     kc*b; uniform material parameters do not enter these PEC eigenvalues.
     """
+    if family not in ('TEM', 'TE', 'TM'):
+        raise ValueError("Coaxial mode family must be TEM, TE, or TM")
+    if not 0 < a < b:
+        raise ValueError("Coaxial radii require 0 < a < b")
+    if (int(m) != m or int(n) != n
+            or (family == 'TEM' and (m != 0 or n != 0))
+            or (family != 'TEM' and n < 1)):
+        raise ValueError("Invalid coaxial mode indices")
+    m, n = int(m), int(n)
+    if family == 'TEM':
+        return 0.
     order, ratio = abs(m), a/b
 
     def determinant(t):
@@ -53,14 +64,7 @@ def generate_portprofile(geometry, mode, parameters):
     family, m, n = mode.family, mode.m, mode.n
     a, b = geometry.a, geometry.b
     frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
-    if family not in ('TEM', 'TE', 'TM'):
-        raise ValueError("Coaxial mode family must be TEM, TE, or TM")
-    if not 0 < a < b:
-        raise ValueError("Coaxial radii require 0 < a < b")
-    if (int(m) != m or int(n) != n
-            or (family == 'TEM' and (m != 0 or n != 0))
-            or (family != 'TEM' and n < 1)):
-        raise ValueError("Invalid coaxial mode indices")
+    kc = cutoff_wavenumber(family, m, n, a, b)
     m, n = int(m), int(n)
     origin, axis1, axis2, normal = frame
     if family == 'TEM':
@@ -76,7 +80,6 @@ def generate_portprofile(geometry, mode, parameters):
         return build_portprofile(geometry, mode, parameters, 0., profile,
                                  2*np.pi*np.log(b/a))
 
-    kc = cutoff_wavenumber(family, m, n, a, b)
     order = abs(m)
     if family == 'TE':
         jweight, yweight = yvp(order, kc*a), -jvp(order, kc*a)

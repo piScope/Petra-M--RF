@@ -127,9 +127,12 @@ class PortScanner(DefaultParametricScanner):
                 if not obj.enabled:
                     continue
 
-                if (isinstance(obj, EM3D_Port) or
-                    isinstance(obj, EM2Da_Port) or
-                        isinstance(obj, EM1D_Port)):
+                if isinstance(obj, EM3D_Port):
+                    selected = self.port[data] == str(obj.port_idx)
+                    obj.set_scan_excitation(self.amplitude if selected else 0.,
+                                            self.phase if selected else None)
+
+                elif isinstance(obj, (EM2Da_Port, EM1D_Port)):
 
                     obj.inc_amp_txt = '0.0'
                     if self.port[data] == str(obj.port_idx):

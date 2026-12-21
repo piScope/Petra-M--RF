@@ -1,7 +1,6 @@
 from petram.phys.vtable import VtableElement, Vtable
 from petram.phys.common.rf_port_geometry import (analyze_geom_norm_ref,
                                                  analyze_rect_geom,
-                                                 analyze_coax_geom,
                                                  analyze_circular_geom)
 
 from petram.phys.em3d.em3d_base import EM3D_Bdry, EM3D_Domain
@@ -46,7 +45,9 @@ data = (('inc_amp', VtableElement('inc_amp', type='complex',
         ('mur', VtableElement('mur', type='complex',
                               guilabel='mur',
                               default=1.0,
-                              tip="relative permeability")),)
+                              tip="relative permeability")),
+        ('sigma', VtableElement('sigma', type='complex', guilabel='sigma [S/m]',
+                                default=0., tip="port medium conductivity")),)
 
 
 def bdry_constraints():
@@ -64,6 +65,7 @@ class EM3D_Port(EM3D_Bdry):
                                         inc_amp=inc_amp,
                                         inc_phase=inc_phase,
                                         port_idx=port_idx)
+        self._omega_before = None
 
     def extra_DoF_name(self):
         return self.get_root_phys().dep_vars[0] + "_port_" + str(self.port_idx)
@@ -85,6 +87,7 @@ class EM3D_Port(EM3D_Bdry):
         v['inc_phase'] = 0.0
         v['epsilonr'] = 1.0
         v['mur'] = 1.0
+        v['sigma_txt'] = '0.0'
         v['sel_readonly'] = False
         v['sel_index'] = []
         v['isTimeDependent_RHS'] = True
@@ -92,48 +95,203 @@ class EM3D_Port(EM3D_Bdry):
         v['fixed_total_field'] = False
         v['intorder_a'] = 2
         v['intorder_b'] = 2
+        v['mode_settings'] = {}
         return v
 
+    mode_choices = ('Rect(TE10)', 'Parallel-plate(TEM)', 'Coax(TEM)',
+                    'Rect(MM)', 'Parallel-plate(MM)', 'Coax(MM)', 'Circular(MM)')
+    fundamental_modes = {'Rect(TE10)': ('TE', (1, 0)),
+                         'Parallel-plate(TEM)': ('TEM', (0, 0)),
+                         'Coax(TEM)': ('Coax(TEM)', (0, 0))}
+    multimode_defaults = {'Rect(MM)': ('TE', (1, 0)),
+                          'Parallel-plate(MM)': ('TEM', (0, 0)),
+                          'Coax(MM)': ('TEM', (0, 0)),
+                          'Circular(MM)': ('TE', (1, 1))}
+
+    def _panel_mode_choice(self):
+        """
+        Present current settings without converting saved mode identifiers.
+        """
+        if self.mode in self.mode_choices:
+            return self.mode
+        if self.mode == 'TE':
+            return 'Rect(TE10)' if tuple(self.mn) == (1, 0) else 'Rect(MM)'
+        return {'TM': 'Rect(MM)', 'TEM': 'Parallel-plate(TEM)',
+                'Circular(TE)': 'Circular(MM)'}[self.mode]
+
+    def _mode_panel_param(self, choice):
+        """
+        Build the controls for one fundamental or multimode choice.
+        """
+        import wx
+        from functools import partial
+
+        if choice in self.fundamental_modes:
+            from petram.phys.common.rf_port_gui import PortPowerPanel
+
+            power = self.vt.panel_param(self, keys=['inc_amp'])
+            power[0][0] = 'Power'
+            phase = self.vt.panel_param(self, keys=['inc_phase'])[0]
+            phase[0] = 'Phase [deg]'
+            return [[None, None, 99, {'UI': PortPowerPanel, 'elp': power}],
+                    phase,
+                    [None, self.fixed_total_field, 3, {'text': 'Fixed excitation'}]]
+
+        labels = ('Retained modes', 'Excitation modes', 'Powers',
+                  'Real forward [W]', 'Phases [deg]')
+        rows = [[label, '--', 0, {'style': wx.TE_READONLY | wx.BORDER_NONE}]
+                for label in labels]
+        rows.append([None, None, 141, {'label': 'Select modes...', 'noexpand': True,
+                                      'func': partial(self.on_select_modes, choice)}])
+        return rows
+
+    def _mode_settings_for(self, choice):
+        """
+        Return staged settings or seed the dialog from the current single mode.
+        """
+        from copy import deepcopy
+
+        if choice in self.mode_settings:
+            return deepcopy(self.mode_settings[choice])
+        family, indices = self.multimode_defaults[choice]
+        if choice == self._panel_mode_choice():
+            indices = tuple(self.mn)
+            if self.mode in ('TE', 'TM', 'Circular(TE)'):
+                family = 'TM' if self.mode == 'TM' else 'TE'
+        label = family if family == 'TEM' else f'{family}({indices[0]},{indices[1]})'
+        power, phase = self.vt.get_panel_value(self, keys=['inc_amp', 'inc_phase'])
+        return {'retained': label,
+                'excitation': {label: {'power': str(power), 'phase': str(phase)}},
+                'candidate_count': None}
+
+    def _multimode_panel_value(self, choice):
+        """
+        Format summaries from mode identities rather than dialog row numbers.
+        """
+        from petram.phys.common.rf_portmodes.mode_catalog import is_zero_power
+
+        settings = self._mode_settings_for(choice)
+        retained = settings['retained'].split()
+        excitation = settings['excitation']
+        incoming = [label for label in retained if not is_zero_power(excitation[label]['power'])]
+        return [' '.join(retained) or '--', ' '.join(incoming) or '--',
+                '; '.join(excitation[label]['power'] for label in incoming) or '--', '--',
+                '; '.join(excitation[label]['phase'] for label in incoming) or '--', None]
+
+    def on_select_modes(self, choice, event):
+        """
+        Commit dialog edits only after OK, then update the active subpanel.
+        """
+        import wx
+        from ifigure.utils.edit_list import SelectableELP
+        from petram.phys.common.rf_port_gui import PortModeDialog
+        from petram.phys.common.rf_portmodes.mode_catalog import (
+            PortModeCandidate, analyze_mode_candidates, analyze_portmodes,
+            enumerate_mode_candidates,
+        )
+
+        button = event.GetEventObject()
+        selector = button.GetParent()
+        while not isinstance(selector, SelectableELP):
+            selector = selector.GetParent()
+        parent = button.GetTopLevelParent()
+        settings = self._mode_settings_for(choice)
+        labels = settings['retained'].split()
+        candidates = [PortModeCandidate(label) for label in labels]
+
+        # The model editor is owned by the viewer, whose serial engine holds
+        # the already loaded mesh for this physics model.
+        engine = getattr(parent.GetParent(), 'engine', None)
+        mesh = None if engine is None else engine.get_mesh(mm=self)
+        provider = None
+        diagnostic = None
+        if mesh is None:
+            diagnostic = 'Load the mesh to calculate port mode candidates.'
+        elif hasattr(mesh, 'GetComm'):
+            diagnostic = 'Load a serial viewer mesh to calculate port mode candidates.'
+        else:
+            try:
+                geometry, parameters, _ = analyze_portmodes(self, mesh, labels=(), choice=choice)
+                catalog = enumerate_mode_candidates(geometry, parameters, settings['candidate_count'])
+            except (ValueError, NameError, TypeError, SyntaxError) as error:
+                diagnostic = str(error)
+            else:
+                known = {mode.label for mode in catalog}
+                for mode in candidates:
+                    if mode.label not in known:
+                        try:
+                            catalog.extend(analyze_mode_candidates(geometry, parameters, [mode.label]))
+                        except ValueError:
+                            catalog.append(mode)
+                candidates = catalog
+
+                def provider(count):
+                    return enumerate_mode_candidates(geometry, parameters, count)
+
+        dialog = PortModeDialog(parent, candidates, settings, title=f'{choice} mode settings',
+                                candidate_provider=provider, diagnostic=diagnostic)
+        try:
+            if dialog.ShowModal() == wx.ID_OK:
+                self.mode_settings[choice] = dialog.GetValue()
+                self.mode = choice
+                self.fixed_total_field = False
+                branch = selector.elps[self.mode_choices.index(choice)]
+                branch.SetValue(self._multimode_panel_value(choice))
+                branch.send_event(button, event)
+        finally:
+            dialog.Destroy()
+
     def panel1_param(self):
-        return ([["port id", str(self.port_idx), 0, {}],
-                 ["mode", self.mode, 4, {"readonly": True,
-                                         "choices": ["TE", "TEM", "Coax(TEM)", "Circular(TE)"]}],
-                 ["m/n", ','.join(str(x) for x in self.mn), 0, {}],
-                 ["ref. pt.", "", 0, {}],
-                 ["fixed excitaiton", True, 3, {"text": ""}],] +
-                self.vt.panel_param(self) +
-                [["int. order (a, b)", "", 0, {}]])
+        settings = [{'text': 'Mode', 'choices': list(self.mode_choices)},
+                    *[{'elp': self._mode_panel_param(choice)}
+                      for choice in self.mode_choices]]
+        return ([['port id', str(self.port_idx), 0, {}],
+                 [None, None, 34, settings],
+                 ['ref. pt.', self.ref_pt, 0, {}]] +
+                self.vt.panel_param(self, keys=['epsilonr', 'mur', 'sigma']) +
+                [['int. order (a, b)', '', 0, {}]])
 
     def get_panel1_value(self):
-        return ([str(self.port_idx),
-                 self.mode, ','.join(str(x) for x in self.mn),
-                 self.ref_pt,
-                 self.fixed_total_field] +
-                self.vt.get_panel_value(self) +
-                [str(self.intorder_a) + "," + str(self.intorder_b)])
+        power, phase, epsilonr, mur, sigma = self.vt.get_panel_value(self)
+        selected = self._panel_mode_choice()
+        values = [selected]
+        for choice in self.mode_choices:
+            if choice in self.fundamental_modes:
+                values.append([[power, '--'], phase, self.fixed_total_field])
+                continue
+            values.append(self._multimode_panel_value(choice))
+        return [str(self.port_idx), values, self.ref_pt, epsilonr, mur, sigma,
+                f'{self.intorder_a},{self.intorder_b}']
 
     def import_panel1_value(self, v):
-        self.port_idx = v[0]
-        self.mode = v[1]
-        self.mn = [int(x) for x in v[2].split(',')]
-        self.ref_pt = v[3]
-        self.fixed_total_field = v[4]
-        self.vt.import_panel_value(self, v[5:-1])
-        self.intorder_a, self.intorder_b = [int(x) for x in v[-1].split(',')]
+        choice = v[1][0]
+        previous = self._panel_mode_choice()
+        branch = v[1][1+self.mode_choices.index(choice)]
+        self.port_idx, self.ref_pt = v[0], v[2]
+        self.vt.import_panel_value(self, v[3:6], keys=['epsilonr', 'mur', 'sigma'])
+        if choice in self.fundamental_modes:
+            if choice != previous:
+                self.mode = choice
+                self.mn = list(self.fundamental_modes[choice][1])
+            self.vt.import_panel_value(self, [branch[0][0], branch[1]],
+                                      keys=['inc_amp', 'inc_phase'])
+            self.fixed_total_field = branch[2]
+        elif choice != previous:
+            self.mode = choice
+            self.mn = list(self.multimode_defaults[choice][1])
+            self.fixed_total_field = False
+        self.intorder_a, self.intorder_b = [int(x) for x in v[6].split(',')]
 
     def panel1_tip(self):
         return [
-            "ID of port. This has to be unique among all ports",
-            "Excitation mode",
-            "m/n parameter in analytical port expression",
-            "Reference point. Used in circular port definition to define the reference angle",
-            "Fixed excitation treats the field excitation as essential BC",
-            "Incoming wave [W]",
-            "Incoming wave phase [deg]",
-            "Relative permittivity of the port medium",
-            "Relative permeability of the port medium",
-            "Integration order for magnetic-field port integrals: a*p + b, where p "
-            "is the polynomial order. Enter integers a,b (default: 2,2)."
+            'ID of port. This has to be unique among all ports',
+            'Select a fundamental preset or a multimode port',
+            'Reference point defining the angular orientation of circular/coaxial ports',
+            'Relative permittivity of the port medium',
+            'Relative permeability of the port medium',
+            'Conductivity of the port medium in S/m',
+            'Integration order for magnetic-field port integrals: a*p + b, where p '
+            'is the polynomial order. Enter integers a,b (default: 2,2).'
         ]
 
     def panel4_param(self):
@@ -162,7 +320,6 @@ class EM3D_Port(EM3D_Bdry):
 
     def update_param(self):
         self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
 
         '''
         self.update_inc_amp_phase()
@@ -175,12 +332,63 @@ class EM3D_Port(EM3D_Bdry):
             raise ValueError("Cannot evaluate amplitude/phase to float number")
         '''
 
+    def _single_mode_label(self):
+        if self.mode in self.fundamental_modes:
+            family, indices = self.fundamental_modes[self.mode]
+            return 'TEM' if family in ('TEM', 'Coax(TEM)') else f'{family}({indices[0]},{indices[1]})'
+        settings = self.mode_settings.get(self.mode)
+        labels = [] if settings is None else settings['retained'].split()
+        if len(labels) != 1:
+            raise ValueError('Analytical EM3D assembly requires exactly one retained mode per port.')
+        return labels[0]
+
+    def _incident_amplitude(self):
+        if self.mode in self.multimode_defaults:
+            label = self._single_mode_label()
+            excitation = self._mode_settings_for(self.mode)['excitation'][label]
+            power = self.eval_phys_expr(excitation['power'], 'incident power')[0]
+            phase = self.eval_phys_expr(excitation['phase'], 'incident phase', chk_float=True)[0]
+        else:
+            self.vt.preprocess_params(self)
+            power, phase = self.vt.make_value_or_expression(self, keys=['inc_amp', 'inc_phase'])
+
+        wave = power*np.exp(1j*np.deg2rad(phase))
+        return np.sqrt(abs(wave))*np.exp(1j*np.angle(wave))
+
+    def set_scan_excitation(self, power, phase=None):
+        """
+        Apply the scanner drive to the single assembled channel.
+        """
+        if self.mode in self.multimode_defaults:
+            label = self._single_mode_label()
+            settings = self._mode_settings_for(self.mode)
+            excitation = settings['excitation'][label]
+            excitation['power'] = str(power)
+            if phase is not None:
+                excitation['phase'] = str(phase)
+            self.mode_settings[self.mode] = settings
+        else:
+            self.inc_amp_txt = str(power)
+            if phase is not None:
+                self.inc_phase_txt = str(phase)
+
     def preprocess_params(self, engine):
-        # find normal (outward) vector...
         mesh = engine.get_emesh(mm=self)
+        if self.mode in self.mode_choices:
+            from petram.phys.common.rf_portmode import analytical_port_coefficients
+            from petram.phys.common.rf_portmodes.common import generate_portprofile
+            from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
 
-        # fespace = engine.fespaces[self.get_root_phys().dep_vars[0]]
+            label = self._single_mode_label()
+            geometry, parameters, _ = analyze_portmodes(self, mesh, labels=(label,))
+            profile = generate_portprofile(geometry, parse_mode_label(label), parameters)
+            cnorm = self.get_root_phys().get_coeff_norm()
+            self._port_coefficients = analytical_port_coefficients(profile, cnorm)
+            return
 
+        sigma, = self.vt.get_panel_value(self, keys=['sigma'])
+        if self.eval_phys_expr(str(sigma), 'sigma')[0] != 0:
+            raise ValueError('Port conductivity requires an analytical mode choice.')
         nbe = mesh.GetNBE()
         ibe = np.array([i for i in range(nbe)
                         if mesh.GetBdrElement(i).GetAttribute() ==
@@ -204,14 +412,6 @@ class EM3D_Port(EM3D_Bdry):
             dprint1("Short Edge  " + self.b.__repr__())
             dprint1("Short Edge Vec." + list(self.b_vec).__repr__())
 
-        elif self.mode == 'Coax(TEM)':
-            geom_data, vv = analyze_coax_geom(mesh, ibe, norm, rptx)
-            self.a = geom_data["a"]
-            self.b = geom_data["b"]
-            self.ctr = geom_data["ctr"]
-            self.ax1 = geom_data["ax1"]
-            self.ax2 = geom_data["ax2"]
-
         elif self.mode == 'Circular(TE)':
             geom_data, vv = analyze_circular_geom(mesh, ibe, norm, rptx)
             self.a = geom_data["a"]
@@ -224,7 +424,7 @@ class EM3D_Port(EM3D_Bdry):
         C_Et, C_jwHt = self.get_coeff_cls()
 
         self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
+        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
         dprint1("E field pattern", eps, mur)
         Et = C_Et(3, self, real=True, eps=eps, mur=mur,
                   m=self.mn[0], n=self.mn[1])
@@ -242,37 +442,37 @@ class EM3D_Port(EM3D_Bdry):
 
         return get_portmode_coeff_cls(self.mode)
 
-    def has_lf_contribution(self, kfes):
-        if kfes != 0:
-            return False
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
+    def _electric_coefficient(self, real):
+        if self.mode in self.mode_choices:
+            electric, _ = self._port_coefficients
+            return electric.real if real else electric.imag
 
-        return inc_amp != 0
+        electric, _ = self.get_coeff_cls()
+        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
+        return electric(3, self, real=real, eps=eps, mur=mur, m=self.mn[0], n=self.mn[1])
+
+    def magnetic_coefficient(self, real, amplitude=1.):
+        if self.mode in self.mode_choices:
+            _, magnetic = self._port_coefficients
+            if amplitude == 1.:
+                return magnetic.real if real else magnetic.imag
+            alpha, beta = ((amplitude.real, -amplitude.imag) if real
+                           else (amplitude.imag, amplitude.real))
+            return mfem.VectorSumCoefficient(magnetic.real, magnetic.imag, alpha, beta)
+
+        _, magnetic = self.get_coeff_cls()
+        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
+        cnorm = self.get_root_phys().get_coeff_norm()
+        return magnetic(3, self, real=real, eps=eps, mur=mur, amp=abs(amplitude),
+                        phase=np.rad2deg(np.angle(amplitude)), cnorm=cnorm,
+                        m=self.mn[0], n=self.mn[1])
+
+    def has_lf_contribution(self, kfes):
+        return kfes == 0 and self._incident_amplitude() != 0
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
-        if real:
-            dprint1("Add LF contribution(real)" + str(self._sel_index))
-        else:
-            dprint1("Add LF contribution(imag)" + str(self._sel_index))
-
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
-
-        dprint1("Power, Phase: ", inc_amp, inc_phase)
-
-        C_Et, C_jwHt = self.get_coeff_cls()
-
-        inc_wave = inc_amp * np.exp(1j * inc_phase / 180. * np.pi)
-
-        phase = np.angle(inc_wave) * 180 / np.pi
-        amp = np.sqrt(np.abs(inc_wave))
-        cnorm = self.get_root_phys().get_coeff_norm()
-
-        Ht = C_jwHt(3, self, real=real, eps=eps, mur=mur, amp=amp, phase=phase, cnorm=cnorm,
-                    m=self.mn[0], n=self.mn[1])
+        Ht = self.magnetic_coefficient(real, self._incident_amplitude())
         Ht = self.restrict_coeff(Ht, engine, vec=True)
-
         intg = mfem.VectorFEBoundaryTangentLFIntegrator(
             Ht, self.intorder_a, self.intorder_b)
         b.AddBoundaryIntegrator(intg)
@@ -316,11 +516,7 @@ class EM3D_Port(EM3D_Bdry):
         dprint1("Add Extra contribution" + str(self._sel_index))
         from mfem.common.chypre import LF2PyVec, PyVec2PyMat, Array2PyVec, IdentityPyMat
 
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
-
-        C_Et, C_jwHt = self.get_coeff_cls()
-        cnorm = self.get_root_phys().get_coeff_norm()
+        amplitude = self._incident_amplitude()
 
         fes = engine.get_fes(self.get_root_phys(), 0)
 
@@ -328,16 +524,14 @@ class EM3D_Port(EM3D_Bdry):
         #  evaulate vectors for t1
         #
         lf1 = engine.new_lf(fes)
-        Ht1 = C_jwHt(3, self, real=True, eps=eps, mur=mur, cnorm=cnorm,
-                     m= self.mn[0], n=self.mn[1])
+        Ht1 = self.magnetic_coefficient(real=True)
         Ht2 = self.restrict_coeff(Ht1, engine, vec=True)
         intg = mfem.VectorFEBoundaryTangentLFIntegrator(
             Ht2, self.intorder_a, self.intorder_b)
         lf1.AddBoundaryIntegrator(intg)
         lf1.Assemble()
         lf1i = engine.new_lf(fes)
-        Ht3 = C_jwHt(3, self, real=False, eps=eps, mur=mur, cnorm=cnorm,
-                     m= self.mn[0], n=self.mn[1])
+        Ht3 = self.magnetic_coefficient(real=False)
         Ht4 = self.restrict_coeff(Ht3, engine, vec=True)
         intg = mfem.VectorFEBoundaryTangentLFIntegrator(
             Ht4, self.intorder_a, self.intorder_b)
@@ -348,16 +542,14 @@ class EM3D_Port(EM3D_Bdry):
         #  evaulate vectors for t2
         #
         lf2r = engine.new_lf(fes)
-        Etr = C_Et(3, self, real=True, eps=eps, mur=mur,
-                  m=self.mn[0], n=self.mn[1])
+        Etr = self._electric_coefficient(real=True)
         Etr = self.restrict_coeff(Etr, engine, vec=True)
         intg = mfem.VectorFEDomainLFIntegrator(Etr)
         lf2r.AddBoundaryIntegrator(intg)
         lf2r.Assemble()
 
         lf2i = engine.new_lf(fes)
-        Eti = C_Et(3, self, real=False, eps=eps, mur=mur,
-                   m=self.mn[0], n=self.mn[1])
+        Eti = self._electric_coefficient(real=False)
         Eti = self.restrict_coeff(Eti, engine, vec=True)
         intg = mfem.VectorFEDomainLFIntegrator(Eti)
         lf2i.AddBoundaryIntegrator(intg)
@@ -400,13 +592,7 @@ class EM3D_Port(EM3D_Bdry):
         t3 = IdentityPyMat(1)
         #t3 = IdentityPyMat(1, diag=-1)
         # t4
-        inc_wave = inc_amp * np.exp(1j * inc_phase / 180. * np.pi)
-        phase = np.angle(inc_wave) * 180 / np.pi
-        amp = np.sqrt(np.abs(inc_wave))
-
-        t4 = -np.array(
-            [[amp * np.exp(1j * phase / 180. * np.pi)]])
-        t4 = Array2PyVec(t4)
+        t4 = Array2PyVec(np.array([[-amplitude]]))
 
         '''
         Format of extar   (t2 is returnd as vertical(transposed) matrix)

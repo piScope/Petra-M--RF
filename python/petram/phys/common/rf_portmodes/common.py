@@ -212,3 +212,24 @@ def generate_portprofile(geometry, mode, parameters):
         raise NotImplementedError(
             f"Port profile generation for geometry {geometry.kind} is not implemented")
     return generators[geometry.kind](geometry, mode, parameters)
+
+
+def analyze_portgeometry(port, mesh, *, choice=None):
+    """
+    Analyze current PortBC aperture settings on the supplied MFEM mesh.
+
+    ParMesh calls are collective on the mesh communicator. The aperture kind
+    comes from the PortBC choice or an explicit dialog choice.
+    """
+    from . import geom_circular, geom_coax, geom_parallel_plate, geom_rectangular
+
+    analyzers = {'Rect(TE10)': geom_rectangular.analyze_portgeometry,
+                 'Rect(MM)': geom_rectangular.analyze_portgeometry,
+                 'Parallel-plate(TEM)': geom_parallel_plate.analyze_portgeometry,
+                 'Parallel-plate(MM)': geom_parallel_plate.analyze_portgeometry,
+                 'Coax(TEM)': geom_coax.analyze_portgeometry,
+                 'Coax(MM)': geom_coax.analyze_portgeometry,
+                 'Circular(MM)': geom_circular.analyze_portgeometry}
+    if choice is None:
+        choice = port._panel_mode_choice()
+    return analyzers[choice](port, mesh)

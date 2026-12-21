@@ -175,7 +175,7 @@ class EM3D_PortLoad(EM3D_Bdry):
             mm = x[1]
             C_Et, C_jwHt = mm.get_coeff_cls()
             cnorm = self.get_root_phys().get_coeff_norm()
-            inc_amp, inc_phase, eps, mur = mm.vt.make_value_or_expression(mm)
+            eps, mur = mm.vt.make_value_or_expression(mm, keys=['epsilonr', 'mur'])
             lf1 = engine.new_lf(fes)
             Ht1 = C_jwHt(3, mm, real=True, eps=eps, mur=mur, phase=180., cnorm=cnorm,
                          m=self.mn[0], n=self.mn[1])

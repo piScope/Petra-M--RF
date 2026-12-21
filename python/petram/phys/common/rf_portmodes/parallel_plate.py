@@ -7,6 +7,26 @@ from numba import njit
 from .common import build_portprofile
 
 
+def cutoff_wavenumber(family, p, l, period, gap, floquet_phase):
+    """
+    Return the plate/Fourier cutoff without compiling or normalizing fields.
+    """
+    if family not in ('TEM', 'TE', 'TM'):
+        raise ValueError("Parallel-plate family must be TEM, TE, or TM")
+    if int(p) != p or int(l) != l or p < 0 or (family == 'TM' and p == 0):
+        raise ValueError("Invalid parallel-plate mode indices")
+    if period <= 0 or gap <= 0:
+        raise ValueError("Period and plate gap must be positive")
+    p, l = int(p), int(l)
+    q, kv = (floquet_phase+2*np.pi*l)/period, p*np.pi/gap
+    kc2 = q*q+kv*kv
+    if family == 'TEM' and kc2 != 0:
+        raise ValueError("Uniform TEM requires zero plate/Fourier wave numbers")
+    if family == 'TE' and kc2 == 0:
+        raise ValueError("Zero transverse order is TEM, not TE")
+    return np.sqrt(kc2)
+
+
 def generate_portprofile(geometry, mode, parameters):
     """
     Generate modes periodic along axis1 with PEC plates normal to axis2.
@@ -24,19 +44,10 @@ def generate_portprofile(geometry, mode, parameters):
     period, gap = geometry.a, geometry.b
     floquet_phase = parameters.floquet_phase
     frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
-    if family not in ('TEM', 'TE', 'TM'):
-        raise ValueError("Parallel-plate family must be TEM, TE, or TM")
-    if int(p) != p or int(l) != l or p < 0 or (family == 'TM' and p == 0):
-        raise ValueError("Invalid parallel-plate mode indices")
-    if period <= 0 or gap <= 0:
-        raise ValueError("Period and plate gap must be positive")
+    kc = cutoff_wavenumber(family, p, l, period, gap, floquet_phase)
     p, l = int(p), int(l)
     q, kv = (floquet_phase+2*np.pi*l)/period, p*np.pi/gap
-    kc2 = q*q+kv*kv
-    if family == 'TEM' and kc2 != 0:
-        raise ValueError("Uniform TEM requires zero plate/Fourier wave numbers")
-    if family == 'TE' and kc2 == 0:
-        raise ValueError("Zero transverse order is TEM, not TE")
+    kc2 = kc**2
     origin, axis1, axis2, normal = frame
     if family == 'TEM':
         @njit
@@ -60,5 +71,5 @@ def generate_portprofile(geometry, mode, parameters):
         return angular*value, gradient
 
     scalar_integral = period*gap*(1. if p == 0 else .5)
-    return build_portprofile(geometry, mode, parameters, np.sqrt(kc2),
+    return build_portprofile(geometry, mode, parameters, kc,
                              profile, kc2*scalar_integral)

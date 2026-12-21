@@ -37,6 +37,29 @@ else:
     import mfem.ser as mfem
     nicePrint = dprint1
 
+def analytical_port_coefficients(profile, cnorm):
+    """
+    Compile the electric trace and magnetic weak-form coefficient for MFEM.
+    """
+    from numpy import dot
+
+    electric, magnetic = profile.electric, profile.magnetic
+    normal = profile.geometry.norm.astype(complex)
+    scale = 1j*profile.parameters.omega*cnorm
+
+    @mfem.jit.vector(sdim=3, shape=(3,), complex=True)
+    def electric_trace(x):
+        field = electric(x)
+        return field-normal*dot(normal, field)
+
+    @mfem.jit.vector(sdim=3, shape=(3,), complex=True)
+    def magnetic_boundary(x):
+        # VectorFEBoundaryTangentLFIntegrator applies the outward n cross.
+        return scale*magnetic(x)
+
+    return electric_trace, magnetic_boundary
+
+
 '''
    rectangular wg TE
 '''
