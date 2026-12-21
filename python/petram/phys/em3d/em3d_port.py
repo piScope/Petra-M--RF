@@ -74,7 +74,21 @@ class EM3D_Port(EM3D_Bdry):
         if self.fixed_total_field:
             return []
 
-        return [self.get_root_phys().dep_vars[0] + "_port_" + str(self.port_idx)]
+        return [self.extra_DoF_name2(i) for i in range(self.extra_names_len())]
+
+    def extra_has_crosscoupling(self):
+        return self.mode in self.multimode_defaults
+
+    def extra_names_len(self):
+        return len(self._retained_labels())
+
+    def extra_DoF_name2(self, index=0):
+        name = self.extra_DoF_name()
+        if self.mode in self.multimode_defaults:
+            label = self._retained_labels()[index]
+            suffix = label.replace('(', '_').replace(',', '_').replace(')', '').replace('-', 'm')
+            name += '_' + suffix
+        return name
 
     def attribute_set(self, v):
         super(EM3D_Port, self).attribute_set(v)
@@ -241,6 +255,38 @@ class EM3D_Port(EM3D_Bdry):
         finally:
             dialog.Destroy()
 
+    def on_show_mode(self, event):
+        """
+        Preview the incident field in a WaveViewer owned by piScope.
+        """
+        import wx
+        from petram.phys.em3d.em3d_port_preview import (open_incident_viewer, 
+                                                        plot_incident_fields,
+                                                        sample_incident_fields)
+
+        editor = event.GetEventObject().GetTopLevelParent()
+        main_viewer = editor.GetParent()
+        viewer = None
+
+        refinement = 4
+        
+        try:
+            editor.import_selected_panel_value()
+            mesh = main_viewer.engine.get_mesh(mm=self)
+            if mesh is None or hasattr(mesh, 'GetComm'):
+                raise ValueError('Load a serial viewer mesh to preview port excitation.')
+            
+            fields = sample_incident_fields(self, mesh, refinement) 
+
+            viewer = open_incident_viewer()
+            plot_incident_fields(self, fields, 
+                                 main_viewer=main_viewer, viewer=viewer)
+            
+        except (ValueError, NameError, TypeError, SyntaxError) as error:
+            if viewer is not None:
+                viewer.onCloseDeleteBook()
+            wx.MessageBox(str(error), 'Show mode', wx.OK | wx.ICON_ERROR, parent=editor)
+
     def panel1_param(self):
         settings = [{'text': 'Mode', 'choices': list(self.mode_choices)},
                     *[{'elp': self._mode_panel_param(choice)}
@@ -249,7 +295,9 @@ class EM3D_Port(EM3D_Bdry):
                  [None, None, 34, settings],
                  ['ref. pt.', self.ref_pt, 0, {}]] +
                 self.vt.panel_param(self, keys=['epsilonr', 'mur', 'sigma']) +
-                [['int. order (a, b)', '', 0, {}]])
+                [['int. order (a, b)', '', 0, {}],
+                 [None, None, 141, {'label': 'Show inc. mode', 'noexpand': True,
+                                    'func': self.on_show_mode}]])
 
     def get_panel1_value(self):
         power, phase, epsilonr, mur, sigma = self.vt.get_panel_value(self)
@@ -261,7 +309,7 @@ class EM3D_Port(EM3D_Bdry):
                 continue
             values.append(self._multimode_panel_value(choice))
         return [str(self.port_idx), values, self.ref_pt, epsilonr, mur, sigma,
-                f'{self.intorder_a},{self.intorder_b}']
+                f'{self.intorder_a},{self.intorder_b}', None]
 
     def import_panel1_value(self, v):
         choice = v[1][0]
@@ -291,7 +339,8 @@ class EM3D_Port(EM3D_Bdry):
             'Relative permeability of the port medium',
             'Conductivity of the port medium in S/m',
             'Integration order for magnetic-field port integrals: a*p + b, where p '
-            'is the polynomial order. Enter integers a,b (default: 2,2).'
+            'is the polynomial order. Enter integers a,b (default: 2,2).',
+            'Animate the total incident field on the selected aperture'
         ]
 
     def panel4_param(self):
@@ -332,35 +381,48 @@ class EM3D_Port(EM3D_Bdry):
             raise ValueError("Cannot evaluate amplitude/phase to float number")
         '''
 
-    def _single_mode_label(self):
+    def _retained_labels(self):
         if self.mode in self.fundamental_modes:
             family, indices = self.fundamental_modes[self.mode]
-            return 'TEM' if family in ('TEM', 'Coax(TEM)') else f'{family}({indices[0]},{indices[1]})'
-        settings = self.mode_settings.get(self.mode)
-        labels = [] if settings is None else settings['retained'].split()
-        if len(labels) != 1:
-            raise ValueError('Analytical EM3D assembly requires exactly one retained mode per port.')
-        return labels[0]
+            return ('TEM' if family in ('TEM', 'Coax(TEM)') else
+                    f'{family}({indices[0]},{indices[1]})',)
+        if self.mode not in self.multimode_defaults:
+            return (None,)
 
-    def _incident_amplitude(self):
+        settings = self.mode_settings.get(self.mode)
+        labels = () if settings is None else tuple(settings['retained'].split())
+        if not labels:
+            raise ValueError('Accept at least one retained mode before assembling an analytical EM3D port.')
+        if len(set(labels)) != len(labels):
+            raise ValueError('An analytical EM3D port cannot retain the same mode twice.')
+        if self.fixed_total_field and len(labels) != 1:
+            raise ValueError('Fixed excitation requires exactly one retained EM3D port mode.')
+        return labels
+
+    def _incident_amplitudes(self):
         if self.mode in self.multimode_defaults:
-            label = self._single_mode_label()
-            excitation = self._mode_settings_for(self.mode)['excitation'][label]
-            power = self.eval_phys_expr(excitation['power'], 'incident power')[0]
-            phase = self.eval_phys_expr(excitation['phase'], 'incident phase', chk_float=True)[0]
+            excitation = self.mode_settings[self.mode]['excitation']
+            powers, phases = zip(*[
+                (self.eval_phys_expr(excitation[label]['power'], 'incident power')[0],
+                 self.eval_phys_expr(excitation[label]['phase'], 'incident phase', chk_float=True)[0])
+                for label in self._retained_labels()])
         else:
             self.vt.preprocess_params(self)
             power, phase = self.vt.make_value_or_expression(self, keys=['inc_amp', 'inc_phase'])
+            powers, phases = [power], [phase]
 
-        wave = power*np.exp(1j*np.deg2rad(phase))
-        return np.sqrt(abs(wave))*np.exp(1j*np.angle(wave))
+        wave = np.asarray(powers)*np.exp(1j*np.deg2rad(phases))
+        return np.sqrt(np.abs(wave))*np.exp(1j*np.angle(wave))
 
     def set_scan_excitation(self, power, phase=None):
         """
         Apply the scanner drive to the single assembled channel.
         """
         if self.mode in self.multimode_defaults:
-            label = self._single_mode_label()
+            labels = self._retained_labels()
+            if len(labels) != 1:
+                raise ValueError('PortScan currently supports one retained EM3D mode per port.')
+            label = labels[0]
             settings = self._mode_settings_for(self.mode)
             excitation = settings['excitation'][label]
             excitation['power'] = str(power)
@@ -379,11 +441,14 @@ class EM3D_Port(EM3D_Bdry):
             from petram.phys.common.rf_portmodes.common import generate_portprofile
             from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
 
-            label = self._single_mode_label()
-            geometry, parameters, _ = analyze_portmodes(self, mesh, labels=(label,))
-            profile = generate_portprofile(geometry, parse_mode_label(label), parameters)
+            labels = self._retained_labels()
+            geometry, parameters, _ = analyze_portmodes(self, mesh, labels=labels)
             cnorm = self.get_root_phys().get_coeff_norm()
-            self._port_coefficients = analytical_port_coefficients(profile, cnorm)
+            self._port_coefficients = [
+                analytical_port_coefficients(
+                    generate_portprofile(geometry, parse_mode_label(label), parameters), cnorm)
+                for label in labels]
+            self._projection_rows = None
             return
 
         sigma, = self.vt.get_panel_value(self, keys=['sigma'])
@@ -442,18 +507,18 @@ class EM3D_Port(EM3D_Bdry):
 
         return get_portmode_coeff_cls(self.mode)
 
-    def _electric_coefficient(self, real):
+    def _electric_coefficient(self, real, index=0):
         if self.mode in self.mode_choices:
-            electric, _ = self._port_coefficients
+            electric, _ = self._port_coefficients[index]
             return electric.real if real else electric.imag
 
         electric, _ = self.get_coeff_cls()
         eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
         return electric(3, self, real=real, eps=eps, mur=mur, m=self.mn[0], n=self.mn[1])
 
-    def magnetic_coefficient(self, real, amplitude=1.):
+    def magnetic_coefficient(self, real, amplitude=1., index=0):
         if self.mode in self.mode_choices:
-            _, magnetic = self._port_coefficients
+            _, magnetic = self._port_coefficients[index]
             if amplitude == 1.:
                 return magnetic.real if real else magnetic.imag
             alpha, beta = ((amplitude.real, -amplitude.imag) if real
@@ -468,14 +533,17 @@ class EM3D_Port(EM3D_Bdry):
                         m=self.mn[0], n=self.mn[1])
 
     def has_lf_contribution(self, kfes):
-        return kfes == 0 and self._incident_amplitude() != 0
+        return kfes == 0 and np.any(self._incident_amplitudes())
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
-        Ht = self.magnetic_coefficient(real, self._incident_amplitude())
-        Ht = self.restrict_coeff(Ht, engine, vec=True)
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
-            Ht, self.intorder_a, self.intorder_b)
-        b.AddBoundaryIntegrator(intg)
+        for index, amplitude in enumerate(self._incident_amplitudes()):
+            if amplitude == 0:
+                continue
+            Ht = self.magnetic_coefficient(real, amplitude, index)
+            Ht = self.restrict_coeff(Ht, engine, vec=True)
+            intg = mfem.VectorFEBoundaryTangentLFIntegrator(
+                Ht, self.intorder_a, self.intorder_b)
+            b.AddBoundaryIntegrator(intg)
 
     def has_extra_DoF(self, kfes):
         if self.fixed_total_field:
@@ -512,96 +580,83 @@ class EM3D_Port(EM3D_Bdry):
                 return self.isTimeDependent
         return False
 
-    def add_extra_contribution(self, engine, **kwargs):
-        dprint1("Add Extra contribution" + str(self._sel_index))
-        from mfem.common.chypre import LF2PyVec, PyVec2PyMat, Array2PyVec, IdentityPyMat
+    def _assemble_projection(self, engine, fes):
+        """
+        Assemble discrete trace tests P and projected trial traces, then solve G X = P.
+        """
+        dprint1("Assembling projectio matrix")
 
-        amplitude = self._incident_amplitude()
+        rows = []
+        traces = []
+        restriction = self.get_restriction_array(engine)
+        for index in range(self.extra_names_len()):
+            row_parts = []
+            trace_parts = []
+            for real in (True, False):
+                electric = self._electric_coefficient(real, index)
+                electric = self.restrict_coeff(electric, engine, vec=True)
+                lf = engine.new_lf(fes)
+                lf.AddBoundaryIntegrator(mfem.VectorFEDomainLFIntegrator(electric))
+                lf.Assemble()
+                row_parts.append(engine.b2B(lf).GetDataArray().copy())
+
+                trace = engine.new_gf(fes)
+                trace.Assign(0.0)
+                trace.ProjectBdrCoefficientTangent(electric, restriction)
+                trace_parts.append(engine.x2X(trace).GetDataArray().copy())
+
+            rows.append(row_parts[0] - 1j*row_parts[1])
+            traces.append(trace_parts[0] + 1j*trace_parts[1])
+
+        rows = np.asarray(rows)
+        gram = rows @ np.asarray(traces).T
+        if use_parallel:
+            gram = np.sum(allgather(gram), axis=0)
+
+        try:
+            return np.linalg.solve(gram, rows)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f'{self.name()}: retained port traces are linearly dependent on this mesh.') from exc
+
+    def add_extra_contribution(self, engine, extra_name=None, **kwargs):
+        from mfem.common.chypre import Array2PyVec, IdentityPyMat, LF2PyVec, PyVec2PyMat
+
+        dprint1("Add Extra contribution" + str(self._sel_index))
 
         fes = engine.get_fes(self.get_root_phys(), 0)
+        index = 0 if extra_name is None else self.get_probes().index(extra_name)
+        if self.mode in self.mode_choices:
+            if self._projection_rows is None:
+                self._projection_rows = self._assemble_projection(engine, fes)
+            row = self._projection_rows[index]
+        else:
+            row = self._assemble_projection(engine, fes)[index]
 
-        #
-        #  evaulate vectors for t1
-        #
-        lf1 = engine.new_lf(fes)
-        Ht1 = self.magnetic_coefficient(real=True)
-        Ht2 = self.restrict_coeff(Ht1, engine, vec=True)
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
-            Ht2, self.intorder_a, self.intorder_b)
-        lf1.AddBoundaryIntegrator(intg)
-        lf1.Assemble()
-        lf1i = engine.new_lf(fes)
-        Ht3 = self.magnetic_coefficient(real=False)
-        Ht4 = self.restrict_coeff(Ht3, engine, vec=True)
-        intg = mfem.VectorFEBoundaryTangentLFIntegrator(
-            Ht4, self.intorder_a, self.intorder_b)
-        lf1i.AddBoundaryIntegrator(intg)
-        lf1i.Assemble()
+        magnetic_forms = []
+        for real in (True, False):
+            magnetic = self.magnetic_coefficient(real, index=index)
+            magnetic = self.restrict_coeff(magnetic, engine, vec=True)
+            lf = engine.new_lf(fes)
+            lf.AddBoundaryIntegrator(mfem.VectorFEBoundaryTangentLFIntegrator(
+                magnetic, self.intorder_a, self.intorder_b))
+            lf.Assemble()
+            magnetic_forms.append(lf)
+        column = PyVec2PyMat(LF2PyVec(*magnetic_forms))
 
-        #
-        #  evaulate vectors for t2
-        #
-        lf2r = engine.new_lf(fes)
-        Etr = self._electric_coefficient(real=True)
-        Etr = self.restrict_coeff(Etr, engine, vec=True)
-        intg = mfem.VectorFEDomainLFIntegrator(Etr)
-        lf2r.AddBoundaryIntegrator(intg)
-        lf2r.Assemble()
-
-        lf2i = engine.new_lf(fes)
-        Eti = self._electric_coefficient(real=False)
-        Eti = self.restrict_coeff(Eti, engine, vec=True)
-        intg = mfem.VectorFEDomainLFIntegrator(Eti)
-        lf2i.AddBoundaryIntegrator(intg)
-        lf2i.Assemble()
-
-        arr = self.get_restriction_array(engine)
-
-        xr = engine.new_gf(fes)
-        xr.Assign(0.0)
-        xr.ProjectBdrCoefficientTangent(Etr, arr)
-        xi = engine.new_gf(fes)
-        xi.Assign(0.0)
-        xi.ProjectBdrCoefficientTangent(Eti, arr)
-
-        # transfer x and lf2 to True DoF space to evaluate inner-product
-        et = engine.x2X(xr).GetDataArray() + \
-                1j * engine.x2X(xi).GetDataArray()
-        vec = engine.b2B(lf2r).GetDataArray() -  \
-                1j * engine.b2B(lf2i).GetDataArray() # complex conjugate
-        weight = np.sum(et.dot(vec))
+        # Each named scalar block is one row of b - G^{-1} P u = -a.
         if use_parallel:
-            weight = np.sum(allgather(weight))
+            from mfem.common.chypre import CHypreVec
+            projection = CHypreVec(-row.real.copy(), -row.imag.copy())
+        else:
+            projection = -row.reshape(-1, 1)
 
-        #nicePrint("wegiht ", weight)
-
-        #  t1
-        t1 = LF2PyVec(lf1, lf1i)
-        #t1 *= -1
-        t1 = PyVec2PyMat(t1)
-
-
-        # t2
-        lf2i *= -1 # complex conjugate
-        t2 = LF2PyVec(lf2r, lf2i, horizontal=True)
-        t2 *= -1. / weight
-        t2 = PyVec2PyMat(t2.transpose())
-        t2 = t2.transpose()
-
-        # t3
-        t3 = IdentityPyMat(1)
-        #t3 = IdentityPyMat(1, diag=-1)
-        # t4
-        t4 = Array2PyVec(np.array([[-amplitude]]))
+        projection = PyVec2PyMat(projection).transpose()
+        rhs = Array2PyVec(np.array([-self._incident_amplitudes()[index]]))
 
         '''
-        Format of extar   (t2 is returnd as vertical(transposed) matrix)
-        [M,  t1]   [  ]
-        [      ] = [  ]
-        [t2, t3]   [t4]
-
-        and it returns if Lagurangian will be saved.
+-        Format of extar  (t2 is returnd as vertical(transposed) matrix)
+-        [M,  t1]   [  ]
+-        [      ] = [  ]
+-        [t2, t3]   [t4]
         '''
-        return (t1, t2, t3, t4, True)
-
-        #return (None, t2, t3, t4, True)
+        return column, projection, IdentityPyMat(1), rhs, True
