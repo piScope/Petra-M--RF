@@ -327,7 +327,7 @@ def port_boundary_selection(node, attributes):
     return set(int(value) for value in selected) & set(attributes)
 
 
-def extract_port_aperture(port, mesh, resolve_reference=False):
+def extract_port_aperture(port, mesh, resolve_reference=False, *, selection=None):
     """
     Extract one planar aperture collectively, using all selected attributes.
     """
@@ -335,7 +335,8 @@ def extract_port_aperture(port, mesh, resolve_reference=False):
         raise ValueError('Analytical EM3D ports require a three-dimensional volume mesh.')
     attributes = set().union(*_port_collect(
         mesh, lambda: set(mesh.bdr_attributes.ToList())))
-    selected = port_boundary_selection(port, attributes)
+    selected = (port_boundary_selection(port, attributes) if selection is None
+                else set(selection) & attributes)
     if not selected:
         raise PortGeometryIncomplete('Select the port aperture before analyzing its geometry.')
     vertex_ids = _port_vertex_ids(mesh)

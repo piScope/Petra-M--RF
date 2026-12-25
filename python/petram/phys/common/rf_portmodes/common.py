@@ -221,12 +221,13 @@ def generate_portprofile(geometry, mode, parameters):
     return generators[geometry.kind](geometry, mode, parameters)
 
 
-def analyze_portgeometry(port, mesh, *, choice=None):
+def analyze_portgeometry(port, mesh, *, choice=None, selection=None):
     """
     Analyze current PortBC aperture settings on the supplied MFEM mesh.
 
     ParMesh calls are collective on the mesh communicator. The aperture kind
-    comes from the PortBC choice or an explicit dialog choice.
+    comes from the PortBC choice or an explicit dialog choice. An explicit
+    selection supplies the boundary attributes for one aperture of an array.
     """
     from . import geom_circular, geom_coax, geom_parallel_plate, geom_rectangular
 
@@ -239,4 +240,4 @@ def analyze_portgeometry(port, mesh, *, choice=None):
                  'Circular(MM)': geom_circular.analyze_portgeometry}
     if choice is None:
         choice = port._panel_mode_choice()
-    return analyzers[choice](port, mesh)
+    return analyzers[choice](port, mesh, selection=selection)

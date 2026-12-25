@@ -8,7 +8,7 @@ from ..rf_port_geometry import (PortGeometryIncomplete, extract_port_aperture,
                                 port_boundary_assignments, _port_edges)
 
 
-def analyze_portsetup(port, mesh):
+def analyze_portsetup(port, mesh, *, selection=None):
     """
     Return aperture geometry and its verified lateral Floquet assignment.
     """
@@ -16,7 +16,7 @@ def analyze_portsetup(port, mesh):
     from petram.phys.em3d.em3d_pec import EM3D_PEC
     from petram.phys.em3d.em3d_floquet import EM3D_Floquet
 
-    aperture = extract_port_aperture(port, mesh)
+    aperture = extract_port_aperture(port, mesh, selection=selection)
     center, axis_u, axis_v, a, b = port_rectangle(aperture)
     faces = port_neighbor_faces(port, mesh, aperture)
     assignments = port_boundary_assignments(port, {face['attribute'] for face in faces})
@@ -137,8 +137,8 @@ def _check_translation(pair, source, destination, geometry, tolerance):
             raise ValueError('The Floquet mapping is degenerate on the lateral faces.')
 
 
-def analyze_portgeometry(port, mesh):
+def analyze_portgeometry(port, mesh, *, selection=None):
     """
     Return plate period/gap and source-to-destination periodic direction.
     """
-    return analyze_portsetup(port, mesh)[0]
+    return analyze_portsetup(port, mesh, selection=selection)[0]

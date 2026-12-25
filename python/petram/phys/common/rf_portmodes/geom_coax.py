@@ -7,11 +7,11 @@ from ..rf_port_geometry import (extract_port_aperture, port_perimeter_loops,
                                 port_circle, port_angular_axes)
 
 
-def analyze_portgeometry(port, mesh):
+def analyze_portgeometry(port, mesh, *, selection=None):
     """
     Return inner/outer radii and the reference-defined outward angular frame.
     """
-    aperture = extract_port_aperture(port, mesh, resolve_reference=True)
+    aperture = extract_port_aperture(port, mesh, resolve_reference=True, selection=selection)
     loops = port_perimeter_loops(aperture)
     if len(loops) != 2:
         raise ValueError('A coaxial aperture must have inner and outer perimeter loops.')
