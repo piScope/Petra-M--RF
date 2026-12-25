@@ -1,3 +1,4 @@
+from petram.phys.em3d.em3d_compatibility import migrate_port_0
 from petram.phys.vtable import VtableElement, Vtable
 from petram.phys.common.rf_port_geometry import (analyze_geom_norm_ref,
                                                  analyze_rect_geom,
@@ -58,7 +59,7 @@ class EM3D_Port(EM3D_Bdry):
     extra_diagnostic_print = True
     vt = Vtable(data)
 
-    def __init__(self, mode='TE', mn='0,1', inc_amp='1',
+    def __init__(self, mode='TE', mn=(1, 0), inc_amp='1',
                  inc_phase='0', port_idx=1):
         super(EM3D_Port, self).__init__(mode=mode,
                                         mn=mn,
@@ -77,21 +78,20 @@ class EM3D_Port(EM3D_Bdry):
         return [self.extra_DoF_name2(i) for i in range(self.extra_names_len())]
 
     def extra_has_crosscoupling(self):
-        return self.mode in self.multimode_defaults
+        return self._port_mode in self.multimode_defaults
 
     def extra_names_len(self):
         return len(self._retained_labels())
 
     def extra_DoF_name2(self, index=0):
         name = self.extra_DoF_name()
-        if self.mode in self.multimode_defaults:
+        if self._port_mode in self.multimode_defaults:
             label = self._retained_labels()[index]
             suffix = label.replace('(', '_').replace(',', '_').replace(')', '').replace('-', 'm')
             name += '_' + suffix
         return name
 
-    def attribute_set(self, v):
-        super(EM3D_Port, self).attribute_set(v)
+    def attribute_set_0(self, v):
         v['port_idx'] = 1
         v['mode'] = 'TE'
         v['mn'] = [1, 0]
@@ -101,7 +101,6 @@ class EM3D_Port(EM3D_Bdry):
         v['inc_phase'] = 0.0
         v['epsilonr'] = 1.0
         v['mur'] = 1.0
-        v['sigma_txt'] = '0.0'
         v['sel_readonly'] = False
         v['sel_index'] = []
         v['isTimeDependent_RHS'] = True
@@ -109,8 +108,29 @@ class EM3D_Port(EM3D_Bdry):
         v['fixed_total_field'] = False
         v['intorder_a'] = 2
         v['intorder_b'] = 2
-        v['mode_settings'] = {}
         return v
+
+    def attribute_set_1(self, v):
+        v = self.attribute_set_0({})
+        v['modemn'] = None
+        v['mode_settings'] = {}
+        v['sigma_txt'] = '0.0'
+        del v['mode']
+        del v['mn']
+        return v
+
+    compatibility_steps = {1: (('modemn', 'mode_settings'), migrate_port_0)}
+
+    def retired_attributes(self):
+        retired = super().retired_attributes()
+        if retired and self.modemn is None:
+            # Retain settings for legacy modes whose mappings are still pending.
+            return retired - {'mode', 'mn'}
+        return retired
+
+    @property
+    def _port_mode(self):
+        return self.mode if self.modemn is None else self.modemn
 
     mode_choices = ('Rect(TE10)', 'Parallel-plate(TEM)', 'Coax(TEM)',
                     'Rect(MM)', 'Parallel-plate(MM)', 'Coax(MM)', 'Circular(MM)')
@@ -126,12 +146,12 @@ class EM3D_Port(EM3D_Bdry):
         """
         Present current settings without converting saved mode identifiers.
         """
-        if self.mode in self.mode_choices:
-            return self.mode
-        if self.mode == 'TE':
+        if self._port_mode in self.mode_choices:
+            return self._port_mode
+        if self._port_mode == 'TE':
             return 'Rect(TE10)' if tuple(self.mn) == (1, 0) else 'Rect(MM)'
         return {'TM': 'Rect(MM)', 'TEM': 'Parallel-plate(TEM)',
-                'Circular(TE)': 'Circular(MM)'}[self.mode]
+                'Circular(TE)': 'Circular(MM)'}[self._port_mode]
 
     def _mode_panel_param(self, choice):
         """
@@ -172,10 +192,10 @@ class EM3D_Port(EM3D_Bdry):
         if choice in self.mode_settings:
             return deepcopy(self.mode_settings[choice])
         family, indices = self.multimode_defaults[choice]
-        if choice == self._panel_mode_choice():
+        if self.modemn is None and choice == self._panel_mode_choice():
             indices = tuple(self.mn)
-            if self.mode in ('TE', 'TM', 'Circular(TE)'):
-                family = 'TM' if self.mode == 'TM' else 'TE'
+            if self._port_mode in ('TE', 'TM', 'Circular(TE)'):
+                family = 'TM' if self._port_mode == 'TM' else 'TE'
         label = family if family == 'TEM' else f'{family}({indices[0]},{indices[1]})'
         power, phase = self.vt.get_panel_value(self, keys=['inc_amp', 'inc_phase'])
         return {'retained': label,
@@ -208,7 +228,7 @@ class EM3D_Port(EM3D_Bdry):
     def _panel_forward_power(self, choice, widget):
         from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
 
-        if self.mode != choice or self._global_ns is None:
+        if self._port_mode != choice or self._global_ns is None:
             return '--'
         owner = widget.GetTopLevelParent().GetParent()
         engine = getattr(owner, 'engine', None)
@@ -284,7 +304,7 @@ class EM3D_Port(EM3D_Bdry):
         try:
             if dialog.ShowModal() == wx.ID_OK:
                 self.mode_settings[choice] = dialog.GetValue()
-                self.mode = choice
+                self.modemn = choice
                 self.fixed_total_field = False
                 branch = selector.elps[self.mode_choices.index(choice)]
                 branch.SetValue(self._multimode_panel_value(choice))
@@ -325,9 +345,14 @@ class EM3D_Port(EM3D_Bdry):
             wx.MessageBox(str(error), 'Show mode', wx.OK | wx.ICON_ERROR, parent=editor)
 
     def panel1_param(self):
-        settings = [{'text': 'Mode', 'choices': list(self.mode_choices)},
-                    *[{'elp': self._mode_panel_param(choice)}
-                      for choice in self.mode_choices]]
+        fixed_tip = ("Apply the incident mode as a boundary source and omit the "
+                     "outgoing-mode equation. Use when reflection at this port is negligible.")
+        settings = [{'text': 'Mode', 'choices': list(self.mode_choices)}]
+        for choice in self.mode_choices:
+            branch = {'elp': self._mode_panel_param(choice)}
+            if choice in self.fundamental_modes:
+                branch['tip'] = [None, None, fixed_tip]
+            settings.append(branch)
         return ([['port id', str(self.port_idx), 0, {}],
                  [None, None, 34, settings],
                  ['ref. pt.', self.ref_pt, 0, {}]] +
@@ -355,15 +380,12 @@ class EM3D_Port(EM3D_Bdry):
         self.port_idx, self.ref_pt = v[0], v[2]
         self.vt.import_panel_value(self, v[3:6], keys=['epsilonr', 'mur', 'sigma'])
         if choice in self.fundamental_modes:
-            if choice != previous:
-                self.mode = choice
-                self.mn = list(self.fundamental_modes[choice][1])
+            self.modemn = choice
             self.vt.import_panel_value(self, [branch[0][0], branch[1]],
                                       keys=['inc_amp', 'inc_phase'])
             self.fixed_total_field = branch[2]
         elif choice != previous:
-            self.mode = choice
-            self.mn = list(self.multimode_defaults[choice][1])
+            self.modemn = choice
             self.fixed_total_field = False
         self.intorder_a, self.intorder_b = [int(x) for x in v[6].split(',')]
 
@@ -419,14 +441,14 @@ class EM3D_Port(EM3D_Bdry):
         '''
 
     def _retained_labels(self):
-        if self.mode in self.fundamental_modes:
-            family, indices = self.fundamental_modes[self.mode]
+        if self._port_mode in self.fundamental_modes:
+            family, indices = self.fundamental_modes[self._port_mode]
             return ('TEM' if family in ('TEM', 'Coax(TEM)') else
                     f'{family}({indices[0]},{indices[1]})',)
-        if self.mode not in self.multimode_defaults:
+        if self._port_mode not in self.multimode_defaults:
             return (None,)
 
-        settings = self.mode_settings.get(self.mode)
+        settings = self.mode_settings.get(self._port_mode)
         labels = () if settings is None else tuple(settings['retained'].split())
         if not labels:
             raise ValueError('Accept at least one retained mode before assembling an analytical EM3D port.')
@@ -437,8 +459,8 @@ class EM3D_Port(EM3D_Bdry):
         return labels
 
     def _incident_amplitudes(self):
-        if self.mode in self.multimode_defaults:
-            excitation = self.mode_settings[self.mode]['excitation']
+        if self._port_mode in self.multimode_defaults:
+            excitation = self.mode_settings[self._port_mode]['excitation']
             powers, phases = zip(*[
                 (self.eval_phys_expr(excitation[label]['power'], 'incident power')[0],
                  self.eval_phys_expr(excitation[label]['phase'], 'incident phase', chk_float=True)[0])
@@ -455,17 +477,17 @@ class EM3D_Port(EM3D_Bdry):
         """
         Apply the scanner drive to the single assembled channel.
         """
-        if self.mode in self.multimode_defaults:
+        if self._port_mode in self.multimode_defaults:
             labels = self._retained_labels()
             if len(labels) != 1:
                 raise ValueError('PortScan currently supports one retained EM3D mode per port.')
             label = labels[0]
-            settings = self._mode_settings_for(self.mode)
+            settings = self._mode_settings_for(self._port_mode)
             excitation = settings['excitation'][label]
             excitation['power'] = str(power)
             if phase is not None:
                 excitation['phase'] = str(phase)
-            self.mode_settings[self.mode] = settings
+            self.mode_settings[self._port_mode] = settings
         else:
             self.inc_amp_txt = str(power)
             if phase is not None:
@@ -473,7 +495,7 @@ class EM3D_Port(EM3D_Bdry):
 
     def preprocess_params(self, engine):
         mesh = engine.get_emesh(mm=self)
-        if self.mode in self.mode_choices:
+        if self._port_mode in self.mode_choices:
             from petram.phys.common.rf_portmode import analytical_port_coefficients
             from petram.phys.common.rf_portmodes.common import generate_portprofile
             from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
@@ -502,7 +524,7 @@ class EM3D_Port(EM3D_Bdry):
         dprint1("Normal Vector " + str(self.norm))
         dprint1("Ref. Point" + str(rptx))
 
-        if str(self.mode).upper().strip() in ['TE', 'TM', 'TEM']:
+        if str(self._port_mode).upper().strip() in ['TE', 'TM', 'TEM']:
             geom_data, vv = analyze_rect_geom(self, mesh, ibe, norm)
             self.a = geom_data["a"]
             self.a_vec = geom_data["a_vec"]
@@ -514,7 +536,7 @@ class EM3D_Port(EM3D_Bdry):
             dprint1("Short Edge  " + self.b.__repr__())
             dprint1("Short Edge Vec." + list(self.b_vec).__repr__())
 
-        elif self.mode == 'Circular(TE)':
+        elif self._port_mode == 'Circular(TE)':
             geom_data, vv = analyze_circular_geom(mesh, ibe, norm, rptx)
             self.a = geom_data["a"]
             self.ctr = geom_data["ctr"]
@@ -542,10 +564,10 @@ class EM3D_Port(EM3D_Bdry):
     def get_coeff_cls(self):
         from petram.phys.common.rf_portmode import get_portmode_coeff_cls
 
-        return get_portmode_coeff_cls(self.mode)
+        return get_portmode_coeff_cls(self._port_mode)
 
     def _electric_coefficient(self, real, index=0):
-        if self.mode in self.mode_choices:
+        if self._port_mode in self.mode_choices:
             electric, _ = self._port_coefficients[index]
             return electric.real if real else electric.imag
 
@@ -554,7 +576,7 @@ class EM3D_Port(EM3D_Bdry):
         return electric(3, self, real=real, eps=eps, mur=mur, m=self.mn[0], n=self.mn[1])
 
     def magnetic_coefficient(self, real, amplitude=1., index=0):
-        if self.mode in self.mode_choices:
+        if self._port_mode in self.mode_choices:
             _, magnetic = self._port_coefficients[index]
             if amplitude == 1.:
                 return magnetic.real if real else magnetic.imag
@@ -569,27 +591,8 @@ class EM3D_Port(EM3D_Bdry):
                         phase=np.rad2deg(np.angle(amplitude)), cnorm=cnorm,
                         m=self.mn[0], n=self.mn[1])
 
-    @property
-    def has_essential(self):
-        return self.fixed_total_field
-
-    def get_essential_idx(self, kfes):
-        return self._sel_index if self.fixed_total_field and kfes == 0 else []
-
-    def apply_essential(self, engine, gf, kfes, real=False, **kwargs):
-        if not self.get_essential_idx(kfes):
-            return
-        amplitude, = self._incident_amplitudes()
-        electric_real = self._electric_coefficient(True)
-        electric_imag = self._electric_coefficient(False)
-        alpha, beta = ((amplitude.real, -amplitude.imag) if real
-                       else (amplitude.imag, amplitude.real))
-        electric = mfem.VectorSumCoefficient(electric_real, electric_imag, alpha, beta)
-        electric = self.restrict_coeff(electric, engine, vec=True)
-        gf.ProjectBdrCoefficientTangent(electric, self.get_restriction_array(engine))
-
     def has_lf_contribution(self, kfes):
-        return kfes == 0 and not self.fixed_total_field and np.any(self._incident_amplitudes())
+        return kfes == 0 and np.any(self._incident_amplitudes())
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
         for index, amplitude in enumerate(self._incident_amplitudes()):
@@ -681,7 +684,7 @@ class EM3D_Port(EM3D_Bdry):
 
         fes = engine.get_fes(self.get_root_phys(), 0)
         index = 0 if extra_name is None else self.get_probes().index(extra_name)
-        if self.mode in self.mode_choices:
+        if self._port_mode in self.mode_choices:
             if self._projection_rows is None:
                 self._projection_rows = self._assemble_projection(engine, fes)
             row = self._projection_rows[index]

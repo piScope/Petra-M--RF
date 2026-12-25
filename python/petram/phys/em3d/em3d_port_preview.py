@@ -46,7 +46,7 @@ def sample_incident_fields(port, mesh, refinement=4):
 
     if mesh is None or hasattr(mesh, 'GetComm'):
         raise ValueError('Load a serial viewer mesh to preview port excitation.')
-    if port.mode not in port.mode_choices:
+    if port._port_mode not in port.mode_choices:
         raise ValueError('Select an analytical EM3D port mode to preview its excitation.')
 
     import mfem.ser as mfem
@@ -135,7 +135,7 @@ def plot_incident_fields(port, fields, *, main_viewer=None, viewer=None,
                         for label, field, power in modes)
 
     viewer.nsec(len(patterns), 2, sort='row')
-    cylindrical = port.mode.startswith(('Coax(', 'Circular('))
+    cylindrical = port._port_mode.startswith(('Coax(', 'Circular('))
     components = ('Er', 'Eθ') if cylindrical else ('Eu', 'Ev')
     quantity = 'incident electric field' if individual else 'total incident electric field'
     heading = (f'Port {port.port_idx} {quantity} [V/m]  |  '
