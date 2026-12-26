@@ -66,13 +66,16 @@ class ExampleTests(unittest.TestCase):
             Path(location).mkdir(parents=True, exist_ok=True)
         cls.output = Path(tempfile.mkdtemp(
             prefix='petram_rf_examples_', dir=location))
+        mesh_dir = REPOSITORY / 'mesh'
+        if mesh_dir.is_dir():
+            shutil.copytree(mesh_dir, cls.output / 'mesh')
         print(f'\nExample logs and solutions: {cls.output}', flush=True)
 
     def run_example(self, source):
         """
         Run a saved example without sharing native solver state with others.
         """
-        work = self.output / source.name
+        work = self.output / source.relative_to(REPOSITORY)
         shutil.copytree(source, work)
         environment = os.environ.copy()
         # PYTHONPATH entries must still refer to the same checkouts after cwd

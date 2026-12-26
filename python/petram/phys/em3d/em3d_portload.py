@@ -33,15 +33,23 @@ else:
 data = (('port_s', VtableElement('port_s', type='array',
                                  guilabel='external S-mat',
                                  default="Smat",
-                                 tip="S-matrix of external circuit attached to the ports")),
+                                 tip="External circuit S-matrix. Order the coupled modes "
+                                     "by port ID list, then retained-mode order within each port. "
+                                     "External drive channels come last.")),
         ('port_id', VtableElement('port_id', type='array',
                                   guilabel='coupled ports',
                                   default="1, 2",
-                                  tip="Port index of coupled ports. S-matrix size has to be larger than number of coupled ports")),
+                                  tip="EM3D ports ID coupled with in S-matrix order.")),
         ('ext_drive', VtableElement('ext_drive', type='array',
-                                    guilabel='exteranl drive',
+                                    guilabel='external drive',
                                     default="",
-                                    tip="External drive terms of S-matrix")),)
+                                    tip="Complex incoming amplitudes at the external "
+                                        "circuit's drive channels. Leave blank for a passive load.")),
+        ('propagating_only', VtableElement(
+            'propagating_only', type='bool', guilabel='Couple only propagating modes',
+            default=False,
+            tip="Supply S-matrix rows and columns only for propagating modes and "
+                "external drive channels. Retained evanescent modes as treated as matched port.")),)
 
 
 def bdry_constraints():
@@ -67,13 +75,35 @@ class EM3D_PortLoad(EM3D_Bdry):
         return v
 
     def panel1_param(self):
-        return self.vt.panel_param(self)
+        import wx
+
+        return self.vt.panel_param(self) + [
+            ['Connected modes', '--', 0,
+             {'style': wx.TE_READONLY | wx.BORDER_NONE}],
+        ]
 
     def get_panel1_value(self):
-        return self.vt.get_panel_value(self)
+        values = self.vt.get_panel_value(self)
+        if self._global_ns is None:
+            return values + ['--']
+        try:
+            port_idx, expression = self.eval_phys_expr(self.port_id_txt, 'port_id', chk_array=True)
+            if expression is None and isinstance(port_idx, np.ndarray) and port_idx.ndim == 1:
+                channels = self._get_coupled_channels(port_idx)
+                return values + [', '.join(name for _, _, name in channels)]
+        except (NameError, SyntaxError, TypeError, ValueError):
+            # The port list may be incomplete while the panel is being edited.
+            pass
+        return values + ['--']
 
     def import_panel1_value(self, v):
         self.vt.import_panel_value(self, v)
+
+    def panel1_tip(self):
+        return self.vt.panel_tip() + [
+            'Outgoing variables in retained-mode order. If Couple only propagating modes '
+            'is checked, omit evanescent rows and columns from the supplied S-matrix.',
+        ]
 
     def panel2_param(self):
         return [[None, "Auxiriary varialbe coupling is global",  2,   {}], ]
@@ -89,7 +119,6 @@ class EM3D_PortLoad(EM3D_Bdry):
 
     def update_param(self):
         self.vt.preprocess_params(self)
-        Smat, port_idx, ext_drive = self.vt.make_value_or_expression(self)
 
     def has_extra_DoF(self, kfes):
         if kfes != 0:
@@ -97,12 +126,9 @@ class EM3D_PortLoad(EM3D_Bdry):
         return True
 
     def get_extra_NDoF(self):
-        Smat, port_idx, ext_drive = self.vt.make_value_or_expression(self)
-
-        l = len(port_idx)
-        if ext_drive is not None:
-            l = l + len(ext_drive)
-        return l
+        port_idx, ext_drive = self.vt.make_value_or_expression(self, keys=['port_id', 'ext_drive'])
+        drive_count = len(ext_drive) if ext_drive is not None else 0
+        return len(self._get_coupled_channels(port_idx)) + drive_count
 
     def postprocess_extra(self, sol, flag, sol_extra):
         name = self.name()
@@ -121,13 +147,11 @@ class EM3D_PortLoad(EM3D_Bdry):
                 return self.isTimeDependent
         return False
 
-    def _get_coupled_ports(self):
+    def _find_coupled_ports(self, port_idx):
         from petram.phys.em3d.em3d_port import EM3D_Port
 
         root_bdr = self.get_root_phys()['Boundary']
 
-        Smat, port_idx, ext_drive = self.vt.make_value_or_expression(self)
-        # print(Smat, port_idx, ext_drive)
         target = []
         for mm in root_bdr.get_children():
             if not mm.enabled:
@@ -138,99 +162,104 @@ class EM3D_PortLoad(EM3D_Bdry):
             idx = int(mm.port_idx)
             if idx in port_idx:
                 k = np.where(port_idx == idx)[0][0]
-                target.append((k, mm, mm.extra_DoF_name()))
+                target.append((k, mm))
 
-        ret = sorted(target)
-        return ret
+        target.sort(key=lambda item: item[0])
+        if [item[0] for item in target] != list(range(len(port_idx))) or not target:
+            raise ValueError(f'{self.name()}: each coupled port ID must identify one enabled EM3D port.')
+        return target
+
+    def _get_coupled_channels(self, port_idx):
+        target = []
+        for _, port in self._find_coupled_ports(port_idx):
+            names = port.get_probes()
+            if not names:
+                raise ValueError(f'{self.name()}: coupled port {port.port_idx} has no outgoing modes.')
+            target.extend((port, index, name) for index, name in enumerate(names))
+        return target
+
+    def _expand_scattering_matrix(self, matrix, channels, drive_count):
+        """
+        Return the S-matrix in full retained-mode and external-drive order.
+        """
+        size = len(channels) + drive_count
+        active = list(range(size))
+        if self.propagating_only_txt:
+            active = []
+            for i, (port, index, _) in enumerate(channels):
+                if port._port_mode not in port.mode_choices:
+                    raise ValueError(f'{self.name()}: Couple only propagating modes requires '
+                                     f'an analytical mode on port {port.port_idx}.')
+                if port._propagating_modes[index]:
+                    active.append(i)
+            active.extend(range(len(channels), size))
+
+        count = len(active)
+        matrix = np.asarray(matrix)
+        one_mode_per_port = all(port.extra_names_len() == 1 for port, _, _ in channels)
+        if matrix.size == 1 and (count == 1 or (count > 0 and one_mode_per_port)):
+            matrix = np.eye(count)*matrix.item()
+        elif count == 0 and matrix.shape == (0,):
+            matrix = matrix.reshape(0, 0)
+        elif matrix.shape != (count, count):
+            raise ValueError(f'{self.name()}: expected a {count} x {count} external S-matrix, '
+                             f'got shape {matrix.shape}.')
+
+        expanded = np.zeros((size, size), dtype=matrix.dtype)
+        expanded[np.ix_(active, active)] = matrix
+        return expanded
 
     def add_extra_contribution(self, engine, **kwargs):
-        '''
-        Format of extar   (t2 is returnd as vertical(transposed) matrix)
-        [M,  t1]   [  ]
-        [      ] = [  ]
-        [t2, t3]   [t4]
-        and it returns if Lagurangian will be saved.
-        '''
+        """
+        Assemble the incoming magnetic columns and the circuit equation.
+        """
         dprint1("Add Extra contribution" + str(self._sel_index))
         from mfem.common.chypre import (LF2PyVec,
-                                        PyVec2PyMat,
                                         Array2PyVec,
                                         IdentityPyMat,
                                         HStackPyVec)
 
-        Smat, port_idx, ext_drive = self.vt.make_value_or_expression(self)
-        ports = self. _get_coupled_ports()
-        names2 = [x[2] for x in ports]
-
-        l = self.get_extra_NDoF()
-        if len(np.atleast_1d(Smat)) == 1:
-            Smat = np.eye(l)*Smat
-
-        Sright = Smat[:, len(names2):]
-        l = self.get_extra_NDoF()
+        matrix, port_idx, ext_drive = self.vt.make_value_or_expression(
+            self, keys=['port_s', 'port_id', 'ext_drive'])
+        channels = self._get_coupled_channels(port_idx)
+        drive = np.atleast_1d(ext_drive) if ext_drive is not None else np.empty(0)
+        matrix = self._expand_scattering_matrix(matrix, channels, len(drive))
+        Sright = matrix[:, len(channels):]
 
         vecs = []
         fes = engine.get_fes(self.get_root_phys(), 0)
-        for x in ports:
-            mm = x[1]
-            C_Et, C_jwHt = mm.get_coeff_cls()
-            cnorm = self.get_root_phys().get_coeff_norm()
-            eps, mur = mm.vt.make_value_or_expression(mm, keys=['epsilonr', 'mur'])
-            lf1 = engine.new_lf(fes)
-            Ht1 = C_jwHt(3, mm, real=True, eps=eps, mur=mur, phase=180., cnorm=cnorm,
-                         m=self.mn[0], n=self.mn[1])
-            Ht2 = mm.restrict_coeff(Ht1, engine, vec=True, idx=mm._sel_index)
-            intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht2)
-            lf1.AddBoundaryIntegrator(intg)
-            lf1.Assemble()
-            lf1i = engine.new_lf(fes)
-            Ht3 = C_jwHt(3, mm, real=False, eps=eps, mur=mur, phase=180., cnorm=cnorm,
-                         m=self.mn[0], n=self.mn[1])
-            Ht4 = self.restrict_coeff(Ht3, engine, vec=True, idx=mm._sel_index)
-            intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht4)
-            lf1i.AddBoundaryIntegrator(intg)
-            lf1i.Assemble()
-            v1 = LF2PyVec(lf1, lf1i)
-            vecs.append(v1)
+        for port, index, _ in channels:
+            magnetic_forms = []
+            for real in (True, False):
+                magnetic = port.magnetic_coefficient(real, amplitude=-1., index=index)
+                magnetic = port.restrict_coeff(magnetic, engine, vec=True)
+                lf = engine.new_lf(fes)
+                lf.AddBoundaryIntegrator(mfem.VectorFEBoundaryTangentLFIntegrator(
+                    magnetic, port.intorder_a, port.intorder_b))
+                lf.Assemble()
+                magnetic_forms.append(lf)
+            vecs.append(LF2PyVec(*magnetic_forms))
 
-        if ext_drive is not None:
-            for i in range(len(ext_drive)):
-                vecs.append(vecs[-1]*0)
+        vecs.extend([vecs[-1]*0]*len(drive))
 
         t1 = HStackPyVec(vecs)
-        t3 = IdentityPyMat(l, diag=-1)
+        t3 = IdentityPyMat(len(matrix))
 
-        t4 = np.zeros(l)
-        if Sright.shape[1] > 0:
-            t4 = Sright.dot(np.atleast_2d(ext_drive).transpose())
-
-        t4 = Array2PyVec(t4)
-        # return (v1, v2, t3, t4, True)
-        return (t1, None, t3, t4, True)
+        # [B_inc, D_out] - Sleft A_out = Sright D_inc.
+        return (t1, None, t3, Array2PyVec(Sright @ drive), True)
 
     def has_extra_coupling(self):
         '''
         True if it define coupling between Lagrange multipliers
         '''
-        name1 = self.extra_DoF_name()
-
-        ports = self. _get_coupled_ports()
-        names2 = [x[2] for x in ports]
-
-        if len(names2) == 0:
-            return False
         return True
 
     def extra_coupling_names(self):
         '''
         return its own extra_name, and paired (coupled) extra_names
         '''
-        name1 = self.extra_DoF_name()
-
-        ports = self. _get_coupled_ports()
-        names2 = [x[2] for x in ports]
-
-        return name1, names2
+        port_idx, = self.vt.make_value_or_expression(self, keys=['port_id'])
+        return self.extra_DoF_name(), [name for _, _, name in self._get_coupled_channels(port_idx)]
 
     def get_extra_coupling(self, target_name):
         '''
@@ -239,20 +268,17 @@ class EM3D_PortLoad(EM3D_Bdry):
         t1 = (size of extra, size of targert_extra, )
         t2 = (size of target_extra, size of extra, )        
         '''
-        Smat, port_idx, ext_drive = self.vt.make_value_or_expression(self)
-        ports = self. _get_coupled_ports()
-        names2 = [x[2] for x in ports]
-
-        l = self.get_extra_NDoF()
-        if len(np.atleast_1d(Smat)) == 1:
-            Smat = np.eye(l)*Smat
-
-        Sleft = Smat[:, :len(names2)]
+        matrix, port_idx, ext_drive = self.vt.make_value_or_expression(
+            self, keys=['port_s', 'port_id', 'ext_drive'])
+        channels = self._get_coupled_channels(port_idx)
+        drive_count = len(ext_drive) if ext_drive is not None else 0
+        matrix = self._expand_scattering_matrix(matrix, channels, drive_count)
+        names2 = [name for _, _, name in channels]
         idx = names2.index(target_name)
 
-        c1 = Sleft[:, [idx]]
-        c2 = np.zeros((1, l))
-        c2[0, idx] = -1
+        c1 = -matrix[:, [idx]]
+        c2 = np.zeros((1, len(matrix)))
+        c2[0, idx] = 1
 
         from petram.helper.densemat2pymat import Densemat2PyMat
         ret1 = Densemat2PyMat(c1)

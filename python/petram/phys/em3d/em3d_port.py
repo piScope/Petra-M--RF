@@ -501,12 +501,13 @@ class EM3D_Port(EM3D_Bdry):
             from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
 
             labels = self._retained_labels()
-            geometry, parameters, _ = analyze_portmodes(self, mesh, labels=labels)
+            geometry, parameters, candidates = analyze_portmodes(self, mesh, labels=labels)
             cnorm = self.get_root_phys().get_coeff_norm()
             self._port_coefficients = [
                 analytical_port_coefficients(
                     generate_portprofile(geometry, parse_mode_label(label), parameters), cnorm)
                 for label in labels]
+            self._propagating_modes = tuple(candidate.propagating for candidate in candidates)
             self._projection_rows = None
             return
 
