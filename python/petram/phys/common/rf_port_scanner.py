@@ -35,6 +35,8 @@ class PortScanner(DefaultParametricScanner):
     The convention applies only to the collected S-matrix.
     Each case drives one channel at unit amplitude and zero phase.
     The original drive settings are restored after the sweep.
+    For EM3D, propagating_only=True selects propagating input and output
+    channels while keeping every retained mode active for termination.
     """
 
     def __init__(self, *args, **kwargs):
@@ -48,6 +50,7 @@ class PortScanner(DefaultParametricScanner):
         self.convention = kwargs.pop("convention", "-jwt")
         if self.convention not in ("jwt", "-jwt"):
             raise ValueError('PortScan convention must be "jwt" or "-jwt".')
+        self.needs_preprocessed_model = kwargs.pop("propagating_only", False)
 
         if len(args) == 0:
             self._names = None
@@ -61,6 +64,8 @@ class PortScanner(DefaultParametricScanner):
 
         self.smat = None
         self._channels = []
+        self._multimode = False
+        self._prepared = False
         self._saved_drives = {}
         DefaultParametricScanner.__init__(self, data=data)
 
@@ -79,6 +84,9 @@ class PortScanner(DefaultParametricScanner):
         from petram.phys.em2da.em2da_port import EM2Da_Port
         from petram.phys.em1d.em1d_port import EM1D_Port
 
+        self._channels = []
+        self._multimode = False
+        self._prepared = False
         phys_root = root['Phys']
 
         if self._names is None:  # automatic scan of all ports in first EM model
@@ -145,13 +153,29 @@ class PortScanner(DefaultParametricScanner):
                     raise ValueError(f'{port.fullpath()}: PortScan requires an outgoing port variable.')
                 self._channels.extend((port, index, name)
                                       for index, name in enumerate(port.get_probes()))
+                self._multimode |= port.extra_names_len() > 1
             self.set_data(list(range(len(self._channels))))
 
         elif any(em3d_ports[port_id].extra_names_len() > 1
                  for port_id in self.port if port_id in em3d_ports):
             raise ValueError('A multimode PortScan requires a list of EM3D port IDs.')
 
+    def prepare_from_preprocessed_model(self):
+        """
+        Select the propagating EM3D channels before driving the first one.
+        """
+        if not self._channels:
+            raise ValueError('PortScan(propagating_only=True) requires EM3D ports.')
+        self._channels = [channel for channel in self._channels
+                          if channel[0]._propagating_modes[channel[1]]]
+        if not self._channels:
+            raise ValueError('PortScan found no propagating channels on the selected ports.')
+        self.set_data(list(range(len(self._channels))))
+        self._prepared = True
+
     def __iter__(self):
+        if self.needs_preprocessed_model and not self._prepared:
+            raise RuntimeError('Propagating-only PortScan requires parametric solver preparation.')
         super().__iter__()
         try:
             for _ in range(len(self)):
@@ -293,7 +317,7 @@ class PortScanner(DefaultParametricScanner):
             smat = np.vstack(smat)
             if self.convention == "jwt":
                 smat = smat.conjugate()
-            multimode = len(set(ports)) != len(ports)
+            multimode = self._multimode
             p = Probe(self.smat_name+file_suffix, xnames=["channels" if multimode else "ports"])
             rows = range(len(ports)) if multimode else ports
             for idx, item in zip(rows, smat):
