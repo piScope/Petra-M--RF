@@ -109,11 +109,8 @@ from collections import OrderedDict
 def make_model():
     saved_data_version = 1
     obj1 = MFEM_ModelRoot(use_saved_version=saved_data_version)
-    obj1.root_path = '/tmp/piscope_shiraiwa/bastet01.pid2151100/.###ifigure_home_shiraiwa_src_TwoPiTest_piscope_projects_em3d_freq_portscan.pfz/proj/model1/mfem'
-    obj1.model_path = '/home/shiraiwa/src/TwoPiTest/piscope_projects'
     obj1.pkg_versions = {'petram_rf': '26.12.26', 'petram': '26.12.26', 'petram_dpg': '26.6.29', 'petram_rfp': '26.12.3', 'petram_extra': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28'}
     obj2 = obj1.add_node(name = "General", cls = MFEM_GeneralRoot, version=saved_data_version)
-    obj2.model_source = '/home/shiraiwa/venvs/py313/src/llm_sandbox/Petra-M--RF/examples/em3d_freq_portscan_mm'
     obj2.sel_index_txt = 'remaining'
     obj2.ns_name = "global"
     obj3 = obj1.add_node(name = "Geometry", cls = MFEM_GeomRoot, version=saved_data_version)
@@ -124,7 +121,7 @@ def make_model():
     obj5.sel_index_txt = 'remaining'
     obj6 = obj5.add_node(name = "MeshFile1", cls = MeshFile, version=saved_data_version)
     obj6.sel_index_txt = 'remaining'
-    obj6.path = '{model}/../mesh/waveguide.mesh'
+    obj6.path = '{source}/../../mesh/waveguide.mesh'
     obj6.refine = 1
     obj7 = obj5.add_node(name = "UniformRefinement1", cls = UniformRefinement, version=saved_data_version)
     obj7.enabled = False
@@ -229,6 +226,8 @@ def make_model():
     obj27 = obj26.add_node(name = "Stationary1", cls = StdSolver, version=saved_data_version)
     obj27.phys_model = 'EM3D1'
     obj28 = obj27.add_node(name = "SuperLU1", cls = SuperLU, version=saved_data_version)
+    source_dir = os.path.dirname(os.path.realpath(__file__))
+    obj1['General'].model_source = source_dir
     return obj1
 
 if __name__ == "__main__":
@@ -246,6 +245,8 @@ if __name__ == "__main__":
     debug.set_debug_level(debug_level)
     
     model = make_model()
+    model.root_path = os.getcwd()
+    model.model_path = os.getcwd()
     
     eng = Eng(model = model)
     eng.show_environment()
