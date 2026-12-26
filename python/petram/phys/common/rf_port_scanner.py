@@ -35,8 +35,9 @@ class PortScanner(DefaultParametricScanner):
     The convention applies only to the collected S-matrix.
     Each case drives one channel at unit amplitude and zero phase.
     The original drive settings are restored after the sweep.
-    For EM3D, propagating_only=True selects propagating input and output
-    channels while keeping every retained mode active for termination.
+    For EM3D, propagating_only=True filters the reported matrix after
+    driving every retained channel. The S-matrix channel order is saved
+    in solmetadata_<probe>_channels.txt.
     """
 
     def __init__(self, *args, **kwargs):
@@ -50,7 +51,7 @@ class PortScanner(DefaultParametricScanner):
         self.convention = kwargs.pop("convention", "-jwt")
         if self.convention not in ("jwt", "-jwt"):
             raise ValueError('PortScan convention must be "jwt" or "-jwt".')
-        self.needs_preprocessed_model = kwargs.pop("propagating_only", False)
+        self.propagating_only = kwargs.pop("propagating_only", False)
 
         if len(args) == 0:
             self._names = None
@@ -63,9 +64,9 @@ class PortScanner(DefaultParametricScanner):
             self._names = ["ports_"+"_".join(names)]
 
         self.smat = None
+        self.Smat_channels = ()
         self._channels = []
         self._multimode = False
-        self._prepared = False
         self._saved_drives = {}
         DefaultParametricScanner.__init__(self, data=data)
 
@@ -86,7 +87,6 @@ class PortScanner(DefaultParametricScanner):
 
         self._channels = []
         self._multimode = False
-        self._prepared = False
         phys_root = root['Phys']
 
         if self._names is None:  # automatic scan of all ports in first EM model
@@ -151,31 +151,19 @@ class PortScanner(DefaultParametricScanner):
                 port = em3d_ports[port_id]
                 if port.fixed_total_field:
                     raise ValueError(f'{port.fullpath()}: PortScan requires an outgoing port variable.')
+                names = port.get_probes()
                 self._channels.extend((port, index, name)
-                                      for index, name in enumerate(port.get_probes()))
-                self._multimode |= port.extra_names_len() > 1
+                                      for index, name in enumerate(names))
+                self._multimode = self._multimode or len(names) > 1
             self.set_data(list(range(len(self._channels))))
 
         elif any(em3d_ports[port_id].extra_names_len() > 1
                  for port_id in self.port if port_id in em3d_ports):
             raise ValueError('A multimode PortScan requires a list of EM3D port IDs.')
 
-    def prepare_from_preprocessed_model(self):
-        """
-        Select the propagating EM3D channels before driving the first one.
-        """
-        if not self._channels:
-            raise ValueError('PortScan(propagating_only=True) requires EM3D ports.')
-        self._channels = [channel for channel in self._channels
-                          if channel[0]._propagating_modes[channel[1]]]
-        if not self._channels:
-            raise ValueError('PortScan found no propagating channels on the selected ports.')
-        self.set_data(list(range(len(self._channels))))
-        self._prepared = True
-
     def __iter__(self):
-        if self.needs_preprocessed_model and not self._prepared:
-            raise RuntimeError('Propagating-only PortScan requires parametric solver preparation.')
+        if self.propagating_only and not self._channels:
+            raise ValueError('PortScan(propagating_only=True) requires EM3D ports.')
         super().__iter__()
         try:
             for _ in range(len(self)):
@@ -295,6 +283,12 @@ class PortScanner(DefaultParametricScanner):
 
         if not self._channels:
             pnames.sort()
+        if self.propagating_only:
+            active = [i for i, (port, index, _) in enumerate(self._channels)
+                      if port._propagating_modes[index]]
+            if not active:
+                raise ValueError('PortScan found no propagating channels on the selected ports.')
+            pnames = [pnames[i] for i in active]
         ports = [port_id for port_id, _ in pnames]
         pnames = [name for _, name in pnames]
 
@@ -304,6 +298,12 @@ class PortScanner(DefaultParametricScanner):
         filenames, probenames = list_probes(od)
 
         files = dict(zip(probenames, filenames))
+        if self.propagating_only:
+            missing = [name for name in pnames if name+smyid not in files] if myid == 0 else None
+            if use_parallel:
+                missing = MPI.COMM_WORLD.bcast(missing)
+            if missing:
+                raise ValueError('PortScan missing outgoing probes: ' + ', '.join(missing))
         smat = []
         for p in pnames:
             if p+smyid not in files:
@@ -315,19 +315,25 @@ class PortScanner(DefaultParametricScanner):
 
         if len(smat) != 0:
             smat = np.vstack(smat)
+            if self.propagating_only:
+                smat = smat[:, active]
             if self.convention == "jwt":
                 smat = smat.conjugate()
             multimode = self._multimode
-            p = Probe(self.smat_name+file_suffix, xnames=["channels" if multimode else "ports"])
+            matrix_name = self.smat_name + file_suffix
+            p = Probe(matrix_name, xnames=["channels" if multimode else "ports"])
             rows = range(len(ports)) if multimode else ports
             for idx, item in zip(rows, smat):
                 p.append_value(item, t=idx)
             p.write_file()
+            if myid == 0 and self._channels:
+                with open(f'solmetadata_{matrix_name}_channels.txt', 'w') as stream:
+                    for i, name in enumerate(pnames):
+                        stream.write(f'{i} : {name}\n')
 
             # store Smatrix to _variables
             from petram.helper.variables import Constant
-            engine.model._variables[self.smat_name +
-                                    file_suffix] = Constant(smat)
+            engine.model._variables[matrix_name] = Constant(smat)
 
         if use_parallel:
             from petram.helper.mpi_recipes import scatter_vector
@@ -344,6 +350,7 @@ class PortScanner(DefaultParametricScanner):
 
         # store this so that we can access this from sanner in global_ns
         self.Smat = smat
+        self.Smat_channels = tuple(pnames)
 
 
 PortScan = PortScanner

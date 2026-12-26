@@ -67,14 +67,19 @@ def test_portscan_to_portload(tmp_path, monkeypatch):
     scan_directory = tmp_path / 'scan'
     _solve(scan_model, example, scan_directory, monkeypatch)
     case = scan_directory / 'case_0'
+    case_labels = [line.split(' : ', 1)[1] for line in
+                   (case / 'cases.Parametric1.txt').read_text().splitlines()]
+    assert case_labels == ['E_port_2_TE_2_0', 'E_port_2_TE_3_0', 'E_port_2_TE_1_0',
+                           'E_port_1_TE_1_0', 'E_port_1_TE_2_0', 'E_port_1_TE_3_0']
     labels = [line.split(' : ', 1)[1] for line in
-              (case / 'cases.Parametric1.txt').read_text().splitlines()]
+              (case / 'solmetadata_Smat_channels.txt').read_text().splitlines()]
     assert labels == ['E_port_2_TE_2_0', 'E_port_2_TE_1_0',
                       'E_port_1_TE_1_0', 'E_port_1_TE_2_0']
     _, stored_columns = load_probe(str(case / 'probe_Smat'))
     stored = stored_columns.T
     assert stored.shape == (4, 4)
     _, field_columns = load_probe(str(case / 'probe_PointValue'))
+    field_columns = field_columns.ravel()[[case_labels.index(name) for name in labels]]
 
     loaded, example = _waveguide_model(order=2)
     loaded['Phys']['EM3D1'].freq_txt = '7e9'
@@ -112,7 +117,7 @@ def test_portscan_to_portload(tmp_path, monkeypatch):
     np.testing.assert_allclose(actual, outgoing, atol=1e-9)
     np.testing.assert_allclose(circuit, np.insert(expected_circuit, 1, 0.), atol=1e-9)
     assert np.linalg.norm(outgoing[2:]) > .1
-    expected_field = field_columns.ravel() @ np.r_[incoming_right, incoming_left]
+    expected_field = field_columns @ np.r_[incoming_right, incoming_left]
     point_value = engine.sol_extra['PointValue']['PointValue'].item()
     np.testing.assert_allclose(point_value, expected_field, rtol=1e-7, atol=1e-9)
 
