@@ -10,7 +10,6 @@ import sys
 import numpy as np
 
 from petram.model import Bdry
-from petram.phys.phys_model import Phys
 from petram.phys.em1d.em1d_base import EM1D_Bdry, EM1D_Domain
 
 from petram.helper.geom import connect_pairs2
@@ -159,12 +158,6 @@ class jwH_port(mfem.PyCoefficient):
 class EM1D_Port(EM1D_Bdry):
     extra_diagnostic_print = True
     vt = Vtable(data)
-
-    def __init__(self, inc_amp='1, 0', inc_phase='0', port_idx=1):
-        super(EM1D_Port, self).__init__(inc_amp=inc_amp,
-                                        inc_phase=inc_phase,
-                                        port_idx=port_idx)
-        Phys.__init__(self)
 
     def attribute_set(self, v):
         super(EM1D_Port, self).attribute_set(v)

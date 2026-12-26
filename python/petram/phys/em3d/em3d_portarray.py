@@ -24,7 +24,6 @@ from petram.phys.common.rf_portmodes.common import (
     PortMode, PortParameters, analyze_portgeometry, generate_portprofile)
 from petram.phys.common.rf_portmodes.geom_parallel_plate import analyze_portsetup
 from petram.phys.em3d.em3d_base import EM3D_Bdry
-from petram.phys.phys_model import Phys
 from petram.phys.vtable import VtableElement, Vtable
 from mfem.common.chypre import (LF2PyVec,
                                 Array2PyVec,
@@ -82,16 +81,6 @@ def bdry_constraints():
 class EM3D_PortArray(EM3D_Bdry):
     extra_diagnostic_print = True    
     vt = Vtable(data)
-
-    def __init__(self, mode='TE', mn='0,1', inc_amp='1',
-                 inc_phase='0', inc_dphase='90', port_idx=1):
-        super(EM3D_PortArray, self).__init__(mode=mode,
-                                             mn=mn,
-                                             inc_amp=inc_amp,
-                                             inc_phase=inc_phase,
-                                             inc_dphase=inc_dphase,
-                                             port_idx=port_idx)
-        Phys.__init__(self)
 
     def extra_DoF_name(self):
         p1 = int(self.port_idx)

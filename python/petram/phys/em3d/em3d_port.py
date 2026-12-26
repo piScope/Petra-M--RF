@@ -1,8 +1,5 @@
 from petram.phys.em3d.em3d_compatibility import migrate_port_0
 from petram.phys.vtable import VtableElement, Vtable
-from petram.phys.common.rf_port_geometry import (analyze_geom_norm_ref,
-                                                 analyze_rect_geom,
-                                                 analyze_circular_geom)
 
 from petram.phys.em3d.em3d_base import EM3D_Bdry, EM3D_Domain
 from petram.phys.phys_model import Phys
@@ -59,14 +56,13 @@ class EM3D_Port(EM3D_Bdry):
     extra_diagnostic_print = True
     vt = Vtable(data)
 
-    def __init__(self, mode='TE', mn=(1, 0), inc_amp='1',
-                 inc_phase='0', port_idx=1):
-        super(EM3D_Port, self).__init__(mode=mode,
-                                        mn=mn,
-                                        inc_amp=inc_amp,
-                                        inc_phase=inc_phase,
-                                        port_idx=port_idx)
+    def __init__(self):
+        super().__init__()
         self._omega_before = None
+
+    def on_created_in_tree(self):
+        super().on_created_in_tree()
+        self.modemn = 'Rect(TE10)'
 
     def extra_DoF_name(self):
         return self.get_root_phys().dep_vars[0] + "_port_" + str(self.port_idx)
@@ -124,7 +120,7 @@ class EM3D_Port(EM3D_Bdry):
     def retired_attributes(self):
         retired = super().retired_attributes()
         if retired and self.modemn is None:
-            # Retain settings for legacy modes whose mappings are still pending.
+            # Keep the original settings available until an interim port is repaired.
             return retired - {'mode', 'mn'}
         return retired
 
@@ -494,103 +490,36 @@ class EM3D_Port(EM3D_Bdry):
                 self.inc_phase_txt = str(phase)
 
     def preprocess_params(self, engine):
+        if self.modemn not in self.mode_choices:
+            raise ValueError(f'{self.fullpath()}: select an analytical EM3D port mode. '
+                             f'The saved modemn setting is {self.modemn!r}.')
+
+        from petram.phys.common.rf_portmode import analytical_port_coefficients
+        from petram.phys.common.rf_portmodes.common import generate_portprofile
+        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
+
         mesh = engine.get_emesh(mm=self)
-        if self._port_mode in self.mode_choices:
-            from petram.phys.common.rf_portmode import analytical_port_coefficients
-            from petram.phys.common.rf_portmodes.common import generate_portprofile
-            from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
-
-            labels = self._retained_labels()
-            geometry, parameters, candidates = analyze_portmodes(self, mesh, labels=labels)
-            cnorm = self.get_root_phys().get_coeff_norm()
-            self._port_coefficients = [
-                analytical_port_coefficients(
-                    generate_portprofile(geometry, parse_mode_label(label), parameters), cnorm)
-                for label in labels]
-            self._propagating_modes = tuple(candidate.propagating for candidate in candidates)
-            self._projection_rows = None
-            return
-
-        sigma, = self.vt.get_panel_value(self, keys=['sigma'])
-        if self.eval_phys_expr(str(sigma), 'sigma')[0] != 0:
-            raise ValueError('Port conductivity requires an analytical mode choice.')
-        nbe = mesh.GetNBE()
-        ibe = np.array([i for i in range(nbe)
-                        if mesh.GetBdrElement(i).GetAttribute() ==
-                        self._sel_index[0]])
-
-        norm, rptx = analyze_geom_norm_ref(mesh, ibe, self.ref_pt)
-        self.norm = norm
-
-        dprint1("Normal Vector " + str(self.norm))
-        dprint1("Ref. Point" + str(rptx))
-
-        if str(self._port_mode).upper().strip() in ['TE', 'TM', 'TEM']:
-            geom_data, vv = analyze_rect_geom(self, mesh, ibe, norm)
-            self.a = geom_data["a"]
-            self.a_vec = geom_data["a_vec"]
-            self.b = geom_data["b"]
-            self.b_vec = geom_data["b_vec"]
-            self.c = geom_data["c"]
-            dprint1("Long Edge  " + self.a.__repr__())
-            dprint1("Long Edge Vec." + list(self.a_vec).__repr__())
-            dprint1("Short Edge  " + self.b.__repr__())
-            dprint1("Short Edge Vec." + list(self.b_vec).__repr__())
-
-        elif self._port_mode == 'Circular(TE)':
-            geom_data, vv = analyze_circular_geom(mesh, ibe, norm, rptx)
-            self.a = geom_data["a"]
-            self.ctr = geom_data["ctr"]
-            self.ax1 = geom_data["ax1"]
-            self.ax2 = geom_data["ax2"]
-        else:
-            assert False, "unknown mode"
-
-        C_Et, C_jwHt = self.get_coeff_cls()
-
-        self.vt.preprocess_params(self)
-        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
-        dprint1("E field pattern", eps, mur)
-        Et = C_Et(3, self, real=True, eps=eps, mur=mur,
-                  m=self.mn[0], n=self.mn[1])
-        for p in vv:
-            dprint1(p.__repr__() + ' : ' + Et.EvalValue(p).__repr__())
-        dprint1("H field pattern")
+        labels = self._retained_labels()
+        geometry, parameters, candidates = analyze_portmodes(self, mesh, labels=labels)
         cnorm = self.get_root_phys().get_coeff_norm()
-        Ht = C_jwHt(3, self, real=False, eps=eps, mur=mur, cnorm=cnorm,
-                    m=self.mn[0], n=self.mn[1])
-        for p in vv:
-            dprint1(p.__repr__() + ' : ' + Ht.EvalValue(p).__repr__())
-
-    def get_coeff_cls(self):
-        from petram.phys.common.rf_portmode import get_portmode_coeff_cls
-
-        return get_portmode_coeff_cls(self._port_mode)
+        self._port_coefficients = [
+            analytical_port_coefficients(
+                generate_portprofile(geometry, parse_mode_label(label), parameters), cnorm)
+            for label in labels]
+        self._propagating_modes = tuple(candidate.propagating for candidate in candidates)
+        self._projection_rows = None
 
     def _electric_coefficient(self, real, index=0):
-        if self._port_mode in self.mode_choices:
-            electric, _ = self._port_coefficients[index]
-            return electric.real if real else electric.imag
-
-        electric, _ = self.get_coeff_cls()
-        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
-        return electric(3, self, real=real, eps=eps, mur=mur, m=self.mn[0], n=self.mn[1])
+        electric, _ = self._port_coefficients[index]
+        return electric.real if real else electric.imag
 
     def magnetic_coefficient(self, real, amplitude=1., index=0):
-        if self._port_mode in self.mode_choices:
-            _, magnetic = self._port_coefficients[index]
-            if amplitude == 1.:
-                return magnetic.real if real else magnetic.imag
-            alpha, beta = ((amplitude.real, -amplitude.imag) if real
-                           else (amplitude.imag, amplitude.real))
-            return mfem.VectorSumCoefficient(magnetic.real, magnetic.imag, alpha, beta)
-
-        _, magnetic = self.get_coeff_cls()
-        eps, mur = self.vt.make_value_or_expression(self, keys=['epsilonr', 'mur'])
-        cnorm = self.get_root_phys().get_coeff_norm()
-        return magnetic(3, self, real=real, eps=eps, mur=mur, amp=abs(amplitude),
-                        phase=np.rad2deg(np.angle(amplitude)), cnorm=cnorm,
-                        m=self.mn[0], n=self.mn[1])
+        _, magnetic = self._port_coefficients[index]
+        if amplitude == 1.:
+            return magnetic.real if real else magnetic.imag
+        alpha, beta = ((amplitude.real, -amplitude.imag) if real
+                       else (amplitude.imag, amplitude.real))
+        return mfem.VectorSumCoefficient(magnetic.real, magnetic.imag, alpha, beta)
 
     def has_lf_contribution(self, kfes):
         return kfes == 0 and np.any(self._incident_amplitudes())
@@ -685,12 +614,9 @@ class EM3D_Port(EM3D_Bdry):
 
         fes = engine.get_fes(self.get_root_phys(), 0)
         index = 0 if extra_name is None else self.get_probes().index(extra_name)
-        if self._port_mode in self.mode_choices:
-            if self._projection_rows is None:
-                self._projection_rows = self._assemble_projection(engine, fes)
-            row = self._projection_rows[index]
-        else:
-            row = self._assemble_projection(engine, fes)[index]
+        if self._projection_rows is None:
+            self._projection_rows = self._assemble_projection(engine, fes)
+        row = self._projection_rows[index]
 
         magnetic_forms = []
         for real in (True, False):
