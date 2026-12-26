@@ -60,6 +60,7 @@ class PortParameters:
     sigma is conductivity in S/m. Floquet_phase is in radians and satisfies
     E(u+period)=exp(i*floquet_phase)*E(u) for periodic plates. It stays fixed
     while modal channels are scanned.
+    Polarity is the common sign of the normalized electric and magnetic fields.
     """
 
     omega: float = 1.0e9 * 2 * np.pi
@@ -67,6 +68,7 @@ class PortParameters:
     mur: complex = 1.
     sigma: complex = 0j
     floquet_phase: float = 0.
+    polarity: int = 1
 
 
 @dataclass(frozen=True)
@@ -172,7 +174,7 @@ def build_portprofile(geometry, mode, parameters, kc, profile, gradient_integral
     kc2 = kc**2
     admittance = modal_admittance(family, omega, epsilon, mu, beta)
     power = .5*np.conj(admittance)*gradient_integral
-    scale = power_normalization(power)
+    scale = parameters.polarity*power_normalization(power)
     is_te, is_tm = family == 'TE', family == 'TM'
 
     @njit

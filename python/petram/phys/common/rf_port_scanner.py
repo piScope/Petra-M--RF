@@ -1,4 +1,5 @@
 from petram.mfem_config import use_parallel
+from numbers import Number, Real
 import os
 import numpy as np
 
@@ -19,23 +20,34 @@ else:
     smyid = ''
 
 
+_MISSING = object()
+
+
 class PortScanner(DefaultParametricScanner):
-    ''' 
-    Scanner for port BC amplitude
+    """
+    Scan port excitation amplitudes and collect the scattering matrix.
 
-    PortScan([1,2,3], amplitude=1, phase=0.0, phys='first')
-    PortScan([1,2,3], amplitude=1, phase=0.0, phys='EM3D1')
-    PortScan(amplitude=1, phase=0.0)  " scan all port of first phys em model"
+    PortScan([1,2,3], phys='first')
+    PortScan([1,2,3], phys='EM3D1')
+    PortScan(convention="jwt")  # scan all ports and store S for exp(+j omega t)
 
-    # user need to load this in the global namelist
-
-    '''
+    The default convention, "-jwt", stores S in the solver's convention.
+    The convention applies only to the collected S-matrix.
+    Each case drives one channel at unit amplitude and zero phase.
+    The original drive settings are restored after the sweep.
+    """
 
     def __init__(self, *args, **kwargs):
-        self.amplitude = kwargs.pop("amplitude", 1)
-        self.phase = kwargs.pop("phase", 0.0)
+        amplitude = kwargs.pop("amplitude", 1)
+        phase = kwargs.pop("phase", 0)
+        if (not isinstance(amplitude, Number) or amplitude != 1
+                or not isinstance(phase, Real) or phase != 0):
+            raise ValueError("PortScan uses unit amplitude and zero phase.")
         self.phys_name = kwargs.pop("phys", 'first')
         self.smat_name = kwargs.pop("probe", 'Smat')
+        self.convention = kwargs.pop("convention", "-jwt")
+        if self.convention not in ("jwt", "-jwt"):
+            raise ValueError('PortScan convention must be "jwt" or "-jwt".')
 
         if len(args) == 0:
             self._names = None
@@ -48,12 +60,16 @@ class PortScanner(DefaultParametricScanner):
             self._names = ["ports_"+"_".join(names)]
 
         self.smat = None
+        self._channels = []
+        self._saved_drives = {}
         DefaultParametricScanner.__init__(self, data=data)
 
     def get_probes(self):
         return [self.smat_name]
 
     def format_data(self, data):
+        if self._channels:
+            return self._channels[data][2]
         return "port "+self.port[data]
 
     def set_data_from_model(self, root):
@@ -68,8 +84,7 @@ class PortScanner(DefaultParametricScanner):
         if self._names is None:  # automatic scan of all ports in first EM model
             iports = []
             for phys in phys_root:
-                if (self.phys_name != 'first' and
-                        not phys != self.phys_name):
+                if self.phys_name != 'first' and phys != self.phys_name:
                     continue
                 found = False
                 for obj in phys_root[phys].walk():
@@ -77,7 +92,7 @@ class PortScanner(DefaultParametricScanner):
                         continue
                     if (isinstance(obj, EM3D_Port) or
                         isinstance(obj, EM2Da_Port) or
-                            isinstance(obj, EM1D_Port)):
+                        isinstance(obj, EM1D_Port)):
 
                         iports.append(str(obj.port_idx))
                         found = True
@@ -89,8 +104,8 @@ class PortScanner(DefaultParametricScanner):
                     self.phys_name = phys
                     dprint1("Scanned all ports in " + phys)
                     break
-            self.port = iports
-            names = ["port."+str(x) for x in self.port]
+            self.port = sorted(iports, key=lambda port: tuple(map(int, port.split('_'))))
+            self._names = ["ports_" + "_".join(self.port)]
             data = list(range(len(self.port)))
 
             self.set_data(data)
@@ -104,12 +119,59 @@ class PortScanner(DefaultParametricScanner):
                     if (isinstance(obj, EM3D_Port) or
                         isinstance(obj, EM2Da_Port) or
                         isinstance(obj, EM1D_Port) or
-                            isinstance(obj, EM3D_PortArray)):
+                        isinstance(obj, EM3D_PortArray)):
                         found = True
                 if found:
                     self.phys_name = phys
                     break
         dprint1("Port scanner is used for :" + self.phys_name)
+        if self.phys_name == 'first':
+            return
+
+        em3d_ports = {}
+        for obj in phys_root[self.phys_name].walk():
+            if isinstance(obj, EM3D_Port) and obj.enabled:
+                port_id = str(obj.port_idx)
+                if port_id in self.port and port_id in em3d_ports:
+                    raise ValueError(f'PortScan found more than one active port with ID {port_id}.')
+                em3d_ports[port_id] = obj
+
+        if self.port and all(port_id in em3d_ports for port_id in self.port):
+            if len(set(self.port)) != len(self.port):
+                raise ValueError('PortScan requires distinct port IDs.')
+            for port_id in self.port:
+                port = em3d_ports[port_id]
+                if port.fixed_total_field:
+                    raise ValueError(f'{port.fullpath()}: PortScan requires an outgoing port variable.')
+                self._channels.extend((port, index, name)
+                                      for index, name in enumerate(port.get_probes()))
+            self.set_data(list(range(len(self._channels))))
+
+        elif any(em3d_ports[port_id].extra_names_len() > 1
+                 for port_id in self.port if port_id in em3d_ports):
+            raise ValueError('A multimode PortScan requires a list of EM3D port IDs.')
+
+    def __iter__(self):
+        super().__iter__()
+        try:
+            for _ in range(len(self)):
+                yield next(self)
+        finally:
+            for port, settings in self._saved_drives.values():
+                for name, value in settings.items():
+                    if value is _MISSING:
+                        vars(port).pop(name, None)
+                    else:
+                        setattr(port, name, value)
+            self._saved_drives.clear()
+
+    def _save_drive(self, port, *attributes):
+        key = id(port)
+        if key in self._saved_drives:
+            return False
+        settings = {name: getattr(port, name, _MISSING) for name in attributes}
+        self._saved_drives[key] = (port, settings)
+        return True
 
     def apply_param(self, data):
         from petram.phys.em3d.em3d_port import EM3D_Port
@@ -120,34 +182,54 @@ class PortScanner(DefaultParametricScanner):
 
         dprint1("Port Scanner: Port Amplitude: " + str(data))
 
+        if self._channels:
+            selected_port, mode_index, _ = self._channels[data]
+            port_id = str(selected_port.port_idx)
+        else:
+            selected_port, mode_index = None, 0
+            port_id = self.port[data]
+
         for phys in self.target_phys:
             if phys.name() != self.phys_name:
                 continue
+
             for obj in phys.walk():
                 if not obj.enabled:
                     continue
 
                 if isinstance(obj, EM3D_Port):
-                    selected = self.port[data] == str(obj.port_idx)
-                    obj.set_scan_excitation(self.amplitude if selected else 0.,
-                                            self.phase if selected else None)
+                    selected = port_id == str(obj.port_idx)
+                    if self._save_drive(obj, 'inc_amp_txt', 'inc_phase_txt',
+                                        'inc_amp', 'inc_phase', 'mode_settings'):
+                        obj.mode_settings = obj.mode_settings.copy()
+                    obj.set_scan_excitation(1. if selected else 0.,
+                                            0. if selected else None,
+                                            mode_index=mode_index if selected else 0)
 
-                elif isinstance(obj, (EM2Da_Port, EM1D_Port)):
+                elif isinstance(obj, EM1D_Port):
+                    self._save_drive(obj, 'inc_amp_y_txt', 'inc_amp_z_txt',
+                                     'use_m_inc_amp', 'inc_phase_txt', 'inc_amp_y',
+                                     'inc_amp_z', 'inc_amp_m', 'inc_amp', 'inc_phase')
+                    obj.use_m_inc_amp = False
+                    obj.inc_amp_y_txt = '1.0' if port_id == str(obj.port_idx) else '0.0'
+                    obj.inc_amp_z_txt = '0.0'
+                    obj.inc_phase_txt = '0.0'
 
-                    obj.inc_amp_txt = '0.0'
-                    if self.port[data] == str(obj.port_idx):
-                        obj.inc_amp_txt = str(self.amplitude)
-                        obj.inc_phase_txt = str(self.phase)
-                        dprint1("Port Scanner: Setting port:",
-                                obj, "=", obj.inc_amp_txt)
+                elif isinstance(obj, EM2Da_Port):
+                    self._save_drive(obj, 'inc_amp_txt', 'inc_phase_txt',
+                                     'inc_amp', 'inc_phase')
+                    obj.inc_amp_txt = '1.0' if port_id == str(obj.port_idx) else '0.0'
+                    obj.inc_phase_txt = '0.0'
 
                 elif isinstance(obj, EM3D_PortArray):
-                    obj.inc_phase_txt = str(self.phase)
+                    self._save_drive(obj, 'inc_amp_txt', 'inc_phase_txt',
+                                     'inc_amp', 'inc_phase')
+                    obj.inc_phase_txt = '0.0'
                     dd = [0.0]*len(obj.sel_index)
                     for i in range(len(obj.sel_index)):
                         n = str(obj.port_idx) + '_' + str(i+1)
-                        if self.port[data] == n:
-                            dd[i] = self.amplitude
+                        if port_id == n and selected_port is None:
+                            dd[i] = 1.0
                     obj.inc_amp_txt = ','.join([str(x) for x in dd])
                     dprint1("Port Scanner: Setting port:",
                             obj, "=", obj.inc_amp_txt)
@@ -172,6 +254,10 @@ class PortScanner(DefaultParametricScanner):
                 continue
 
             file_suffix = phys.dep_vars_suffix
+            if self._channels:
+                pnames = [(int(port.port_idx), name) for port, _, name in self._channels]
+                break
+
             for obj in phys.walk():
                 if (isinstance(obj, EM3D_Port) or
                     isinstance(obj, EM2Da_Port) or
@@ -183,8 +269,10 @@ class PortScanner(DefaultParametricScanner):
                 elif isinstance(obj, EM3D_PortArray):
                     dprint1("Smatrix collection is not supported for PortArray")
 
-        ports = [x[0] for x in sorted(pnames)]
-        pnames = [x[1] for x in sorted(pnames)]
+        if not self._channels:
+            pnames.sort()
+        ports = [port_id for port_id, _ in pnames]
+        pnames = [name for _, name in pnames]
 
         from petram.sol.probe import list_probes, load_probe,  Probe
 
@@ -202,13 +290,17 @@ class PortScanner(DefaultParametricScanner):
             smat.append(ydata)
 
         if len(smat) != 0:
-            p = Probe(self.smat_name+file_suffix, xnames=["ports"])
-            for idx, item in zip(ports, smat):
+            smat = np.vstack(smat)
+            if self.convention == "jwt":
+                smat = smat.conjugate()
+            multimode = len(set(ports)) != len(ports)
+            p = Probe(self.smat_name+file_suffix, xnames=["channels" if multimode else "ports"])
+            rows = range(len(ports)) if multimode else ports
+            for idx, item in zip(rows, smat):
                 p.append_value(item, t=idx)
             p.write_file()
 
             # store Smatrix to _variables
-            smat = np.vstack(smat)
             from petram.helper.variables import Constant
             engine.model._variables[self.smat_name +
                                     file_suffix] = Constant(smat)

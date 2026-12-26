@@ -41,8 +41,7 @@ def sample_incident_fields(port, mesh, refinement=4):
     local Cartesian components. Sampling uses the EM3D coefficient adapter.
     """
     from petram.phys.common.rf_port_geometry import port_boundary_selection
-    from petram.phys.common.rf_portmodes.common import generate_portprofile
-    from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
+    from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
 
     if mesh is None or hasattr(mesh, 'GetComm'):
         raise ValueError('Load a serial viewer mesh to preview port excitation.')
@@ -57,8 +56,7 @@ def sample_incident_fields(port, mesh, refinement=4):
     amplitudes = port._incident_amplitudes()
     cnorm = port.get_root_phys().get_coeff_norm()
     axes = np.column_stack((geometry.ax1, geometry.ax2))
-    profiles = [generate_portprofile(geometry, parse_mode_label(label), parameters)
-                for label in labels]
+    profiles = [port._mode_profile(geometry, parameters, label) for label in labels]
     coefficients = [analytical_port_coefficients(profile, cnorm)[0] for profile in profiles]
 
     selected = port_boundary_selection(port, mesh.bdr_attributes.ToList())

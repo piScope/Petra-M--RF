@@ -44,7 +44,8 @@ data = (('port_s', VtableElement('port_s', type='array',
                                     guilabel='external drive',
                                     default="",
                                     tip="Complex incoming amplitudes at the external "
-                                        "circuit's drive channels. Leave blank for a passive load.")),
+                                        "circuit's drive channels in Petra-M's exp(-j omega t) "
+                                        "convention. Leave blank for a passive load.")),
         ('propagating_only', VtableElement(
             'propagating_only', type='bool', guilabel='Couple only propagating modes',
             default=False,
@@ -72,18 +73,21 @@ class EM3D_PortLoad(EM3D_Bdry):
     def attribute_set(self, v):
         super(EM3D_PortLoad, self).attribute_set(v)
         v['isTimeDependent_RHS'] = True
+        v['smat_convention'] = '-jwt'
         return v
 
     def panel1_param(self):
         import wx
 
         return self.vt.panel_param(self) + [
+            ['S-matrix convention', self.smat_convention, 4,
+             {'readonly': True, 'choices': ['-jwt', 'jwt']}],
             ['Connected modes', '--', 0,
              {'style': wx.TE_READONLY | wx.BORDER_NONE}],
         ]
 
     def get_panel1_value(self):
-        values = self.vt.get_panel_value(self)
+        values = self.vt.get_panel_value(self) + [self.smat_convention]
         if self._global_ns is None:
             return values + ['--']
         try:
@@ -97,10 +101,13 @@ class EM3D_PortLoad(EM3D_Bdry):
         return values + ['--']
 
     def import_panel1_value(self, v):
-        self.vt.import_panel_value(self, v)
+        self.vt.import_panel_value(self, v[:-2])
+        self.smat_convention = v[-2]
 
     def panel1_tip(self):
         return self.vt.panel_tip() + [
+            'Time convention of the supplied S-matrix. Choose jwt for exp(+j omega t) '
+            'or -jwt for exp(-j omega t).',
             'Outgoing variables in retained-mode order. If Couple only propagating modes '
             'is checked, omit evanescent rows and columns from the supplied S-matrix.',
         ]
@@ -180,7 +187,7 @@ class EM3D_PortLoad(EM3D_Bdry):
 
     def _expand_scattering_matrix(self, matrix, channels, drive_count):
         """
-        Return the S-matrix in full retained-mode and external-drive order.
+        Return the native S-matrix in full retained-mode and external-drive order.
         """
         size = len(channels) + drive_count
         active = list(range(size))
@@ -196,6 +203,10 @@ class EM3D_PortLoad(EM3D_Bdry):
 
         count = len(active)
         matrix = np.asarray(matrix)
+        if self.smat_convention == 'jwt':
+            matrix = matrix.conjugate()
+        elif self.smat_convention != '-jwt':
+            raise ValueError(f'{self.name()}: S-matrix convention must be "jwt" or "-jwt".')
         one_mode_per_port = all(port.extra_names_len() == 1 for port, _, _ in channels)
         if matrix.size == 1 and (count == 1 or (count > 0 and one_mode_per_port)):
             matrix = np.eye(count)*matrix.item()

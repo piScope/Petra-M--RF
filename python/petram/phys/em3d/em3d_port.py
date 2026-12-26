@@ -1,3 +1,6 @@
+from dataclasses import replace
+
+from petram.phys.common.em_base import incident_amplitude_from_power
 from petram.phys.em3d.em3d_compatibility import migrate_port_0
 from petram.phys.vtable import VtableElement, Vtable
 
@@ -111,6 +114,8 @@ class EM3D_Port(EM3D_Bdry):
         v['modemn'] = None
         v['mode_settings'] = {}
         v['sigma_txt'] = '0.0'
+        v['swap_polarity'] = False
+        v['swap_azimuthal'] = False
         del v['mode']
         del v['mn']
         return v
@@ -354,6 +359,8 @@ class EM3D_Port(EM3D_Bdry):
                  ['ref. pt.', self.ref_pt, 0, {}]] +
                 self.vt.panel_param(self, keys=['epsilonr', 'mur', 'sigma']) +
                 [['int. order (a, b)', '', 0, {}],
+                 ['Reverse mode polarity', self.swap_polarity, 3, {'text': ''}],
+                 ['Reverse azimuthal labels', self.swap_azimuthal, 3, {'text': ''}],
                  [None, None, 141, {'label': 'Show inc. mode', 'noexpand': True,
                                     'func': self.on_show_mode}]])
 
@@ -367,7 +374,8 @@ class EM3D_Port(EM3D_Bdry):
                 continue
             values.append(self._multimode_panel_value(choice))
         return [str(self.port_idx), values, self.ref_pt, epsilonr, mur, sigma,
-                f'{self.intorder_a},{self.intorder_b}', None]
+                f'{self.intorder_a},{self.intorder_b}',
+                self.swap_polarity, self.swap_azimuthal, None]
 
     def import_panel1_value(self, v):
         choice = v[1][0]
@@ -384,6 +392,7 @@ class EM3D_Port(EM3D_Bdry):
             self.modemn = choice
             self.fixed_total_field = False
         self.intorder_a, self.intorder_b = [int(x) for x in v[6].split(',')]
+        self.swap_polarity, self.swap_azimuthal = v[7:9]
 
     def panel1_tip(self):
         return [
@@ -395,6 +404,8 @@ class EM3D_Port(EM3D_Bdry):
             'Conductivity of the port medium in S/m',
             'Integration order for magnetic-field port integrals: a*p + b, where p '
             'is the polynomial order. Enter integers a,b (default: 2,2).',
+            'Reverse the sign of electric and magnetic mode profile.', 
+            'Use the opposite azimuthal harmonic for signed mode \n(m becomes -m for circular and coaxial TE/TM).',
             'Animate the total incident field on the selected aperture'
         ]
 
@@ -466,28 +477,38 @@ class EM3D_Port(EM3D_Bdry):
             power, phase = self.vt.make_value_or_expression(self, keys=['inc_amp', 'inc_phase'])
             powers, phases = [power], [phase]
 
-        wave = np.asarray(powers)*np.exp(1j*np.deg2rad(phases))
-        return np.sqrt(np.abs(wave))*np.exp(1j*np.angle(wave))
+        return incident_amplitude_from_power(powers, phases)
 
-    def set_scan_excitation(self, power, phase=None):
+    def set_scan_excitation(self, power, phase=None, *, mode_index=0):
         """
-        Apply the scanner drive to the single assembled channel.
+        Drive one retained mode and clear the other incident drives.
         """
         if self._port_mode in self.multimode_defaults:
-            labels = self._retained_labels()
-            if len(labels) != 1:
-                raise ValueError('PortScan currently supports one retained EM3D mode per port.')
-            label = labels[0]
+            selected = self._retained_labels()[mode_index]
             settings = self._mode_settings_for(self._port_mode)
-            excitation = settings['excitation'][label]
-            excitation['power'] = str(power)
+            for label, excitation in settings['excitation'].items():
+                excitation['power'] = str(power if label == selected else 0.)
             if phase is not None:
-                excitation['phase'] = str(phase)
+                settings['excitation'][selected]['phase'] = str(phase)
             self.mode_settings[self._port_mode] = settings
         else:
             self.inc_amp_txt = str(power)
             if phase is not None:
                 self.inc_phase_txt = str(phase)
+
+    def _mode_profile(self, geometry, parameters, label):
+        """
+        Build the field basis for a channel in the configured port convention.
+        """
+        from petram.phys.common.rf_portmodes.common import generate_portprofile
+        from petram.phys.common.rf_portmodes.mode_catalog import parse_mode_label
+
+        mode = parse_mode_label(label)
+        if self.swap_azimuthal and geometry.kind in ('circular', 'coax') and mode.m:
+            mode = replace(mode, m=-mode.m)
+        if self.swap_polarity:
+            parameters = replace(parameters, polarity=-1)
+        return generate_portprofile(geometry, mode, parameters)
 
     def preprocess_params(self, engine):
         if self.modemn not in self.mode_choices:
@@ -495,8 +516,7 @@ class EM3D_Port(EM3D_Bdry):
                              f'The saved modemn setting is {self.modemn!r}.')
 
         from petram.phys.common.rf_portmode import analytical_port_coefficients
-        from petram.phys.common.rf_portmodes.common import generate_portprofile
-        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes, parse_mode_label
+        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
 
         mesh = engine.get_emesh(mm=self)
         labels = self._retained_labels()
@@ -504,7 +524,7 @@ class EM3D_Port(EM3D_Bdry):
         cnorm = self.get_root_phys().get_coeff_norm()
         self._port_coefficients = [
             analytical_port_coefficients(
-                generate_portprofile(geometry, parse_mode_label(label), parameters), cnorm)
+                self._mode_profile(geometry, parameters, label), cnorm)
             for label in labels]
         self._propagating_modes = tuple(candidate.propagating for candidate in candidates)
         self._projection_rows = None

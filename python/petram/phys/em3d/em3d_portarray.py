@@ -19,6 +19,7 @@
 
     2020 7/20  generated from portarray
 '''
+from petram.phys.common.em_base import incident_amplitude_from_power
 from petram.phys.common.rf_portmode import analytical_port_coefficients
 from petram.phys.common.rf_portmodes.common import (
     PortMode, PortParameters, analyze_portgeometry, generate_portprofile)
@@ -227,8 +228,7 @@ class EM3D_PortArray(EM3D_Bdry):
         for index in range(count):
             phases[index] = phase
             phase += next(increments)
-        wave = powers * np.exp(1j * np.deg2rad(phases))
-        return np.sqrt(np.abs(wave)) * np.exp(1j * np.angle(wave))
+        return incident_amplitude_from_power(powers, phases)
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
         for attr, (_, magnetic), amplitude in zip(

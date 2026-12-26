@@ -8,6 +8,14 @@ import petram.debug as debug
 dprint1, dprint2, dprint3 = debug.init_dprints('EMPhysModule')
 
 
+def incident_amplitude_from_power(power, phase):
+    """
+    Convert prescribed incident power and phase in degrees to wave amplitude.
+    """
+    wave = np.asarray(power)*np.exp(1j*np.deg2rad(phase))
+    return np.sqrt(np.abs(wave))*np.exp(1j*np.angle(wave))
+
+
 class EMPhysModule(PhysModule):
     def __init__(self, **kwargs):
         super(EMPhysModule, self).__init__(**kwargs)
