@@ -275,7 +275,8 @@ class EM2Da(EMPhysModule):
             add_scalar(v, 'curlEt', suffix, ind_vars, solr, soli,
                        deriv=eval_curlEt)
             addc_expression(v, 'B', suffix, ind_vars,
-                            '-1j/omega*(-1)*curlEt', ['curlEt', 'omega'], 'phi')
+                            '1j*curlEt/omega if r != 0 or abs(m_mode) == 1 else 0j',
+                            ['curlEt', 'omega', 'm_mode'], 'phi')
 
         elif name.startswith('rEf'):
             add_scalar(v, 'rEf', suffix, ind_vars, solr, soli)
@@ -291,23 +292,27 @@ class EM2Da(EMPhysModule):
                        ['E'])
 
         addc_expression(v, 'E', suffix, ind_vars,
-                        'rEf/r', ['rEf', ], 'phi')
+                        "rEf/r if r != 0 else (1j*m_mode*Er if abs(m_mode) == 1 else 0j)",
+                        ['m_mode', 'rEf', 'E'], 'phi')
         addc_expression(v, 'B', suffix, ind_vars,
-                        '-1j/omega*(1j*m_mode*Ez/r-gradrEz/r)',
-                        ['m_mode', 'E', 'omega'], 0)
+                        '-1j/omega*(1j*m_mode*Ez-gradrEz)/r if r != 0 else '
+                        '(Bphi/(1j*m_mode) if abs(m_mode) == 1 else 0j)',
+                        ['m_mode', 'E', 'gradrE', 'B', 'omega'], 0)
+        # The m=0 axis value needs the radial Hessian of rEf.
         addc_expression(v, 'B', suffix, ind_vars,
-                        '-1j/omega*(-1j*m_mode*Er/r+gradrEr/r)',
-                        ['m_mode', 'E', 'omega'], 1)
+                        '-1j/omega*(-1j*m_mode*Er+gradrEr)/r if r != 0 else '
+                        '(nan if m_mode == 0 else 0j)',
+                        ['m_mode', 'E', 'gradrE', 'omega'], 1, gns={'nan': np.nan})
         add_expression(v, 'B', suffix, ind_vars,
                        'array([Br, Bphi, Bz])',
                        ['B'])
 
         # Poynting Flux
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ephi)*Bz - conj(Ez)*Bphi)/mu0',
+                        '(conj(Ephi)*Bz - conj(Ez)*Bphi)/mu0 if r != 0 else 0j',
                         ['B', 'E'], 0)
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ez)*Br - conj(Er)*Bz)/mu0',
+                        '(conj(Ez)*Br - conj(Er)*Bz)/mu0 if r != 0 else 0j',
                         ['B', 'E'], 'phi')
         addc_expression(v, 'Poy', suffix, ind_vars,
                         '(conj(Er)*Bphi - conj(Ephi)*Br)/mu0',
