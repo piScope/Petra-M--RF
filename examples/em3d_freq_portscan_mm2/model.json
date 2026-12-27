@@ -1,0 +1,225 @@
+{
+  "format_version": 1,
+  "saved_data_version": 1,
+  "model": {
+    "name": "Root",
+    "class": "petram.mfem_model.MFEM_ModelRoot",
+    "attributes": {
+      "pkg_versions": "{'petram_rf': '26.12.26', 'petram': '26.12.26', 'petram_dpg': '26.6.29', 'petram_rfp': '26.12.3', 'petram_extra': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28'}"
+    },
+    "children": [
+      {
+        "name": "General",
+        "class": "petram.mfem_model.MFEM_GeneralRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'",
+          "ns_name": "'global'"
+        }
+      },
+      {
+        "name": "Geometry",
+        "class": "petram.mfem_model.MFEM_GeomRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'"
+        }
+      },
+      {
+        "name": "Mesh",
+        "class": "petram.mfem_model.MFEM_MeshRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'"
+        },
+        "children": [
+          {
+            "name": "MeshGroup1",
+            "class": "petram.mesh.mesh_model.MFEMMesh",
+            "attributes": {
+              "sel_index_txt": "'remaining'"
+            },
+            "children": [
+              {
+                "name": "MeshFile1",
+                "class": "petram.mesh.mesh_model.MeshFile",
+                "attributes": {
+                  "path": "'{source}/../../mesh/stepped_waveguide.mesh'",
+                  "refine": "0",
+                  "sel_index_txt": "'remaining'"
+                }
+              },
+              {
+                "name": "UniformRefinement1",
+                "class": "petram.mesh.mesh_model.UniformRefinement",
+                "attributes": {
+                  "enabled": "False",
+                  "num_refine": "'1'",
+                  "sel_index_txt": "'remaining'"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Phys",
+        "class": "petram.mfem_model.MFEM_PhysRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'"
+        },
+        "children": [
+          {
+            "name": "EM3D1",
+            "class": "petram.phys.em3d.em3d_model.EM3D",
+            "attributes": {
+              "freq_txt": "'freq1'",
+              "order_txt": "'2'"
+            },
+            "children": [
+              {
+                "name": "Domain",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefDomain",
+                "attributes": {
+                  "Einit_m_txt": "'[0, 0, 0]'",
+                  "epsilonr_txt": "array(1.)",
+                  "mur_txt": "array(1.)",
+                  "sel_index_txt": "'remaining'",
+                  "sigma_txt": "array(0.)"
+                },
+                "children": [
+                  {
+                    "name": "Vac1",
+                    "class": "petram.phys.em3d.em3d_vac.EM3D_Vac",
+                    "attributes": {
+                      "Einit_m_txt": "'[0, 0, 0]'",
+                      "Einit_y_txt": "'1'",
+                      "epsilonr_txt": "'1.0'",
+                      "mur_txt": "'1.0'",
+                      "nl_config": "[False, {'epsilonr': []}]",
+                      "sel_index_txt": "'1'",
+                      "sigma_txt": "'0.0'"
+                    }
+                  },
+                  {
+                    "name": "Anisotropic1",
+                    "class": "petram.phys.em3d.em3d_anisotropic.EM3D_Anisotropic",
+                    "attributes": {
+                      "Einit_m_txt": "'[0, 0, 0]'",
+                      "enabled": "False",
+                      "epsilonr_m_txt": "'[[1., 0., 0.],       [0., 1., 0.],       [0., 0., 1.]]'",
+                      "mur_m_txt": "'[[1., 0., 0.],       [0., 1., 0.],       [0., 0., 1.]]'",
+                      "sel_index_txt": "'1'",
+                      "sigma_m_txt": "'[[0., 0., 0.],       [0., 0., 0.],       [0., 0., 0.]]'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Boundary",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefBdry",
+                "attributes": {
+                  "Einit_m_txt": "'[0, 0, 0]'",
+                  "sel_index_txt": "'remaining'"
+                },
+                "children": [
+                  {
+                    "name": "PEC1",
+                    "class": "petram.phys.em3d.em3d_pec.EM3D_PEC",
+                    "attributes": {
+                      "Einit_m_txt": "'[0, 0, 0]'",
+                      "sel_index_txt": "'3'"
+                    }
+                  },
+                  {
+                    "name": "Port1",
+                    "class": "petram.phys.em3d.em3d_port.EM3D_Port",
+                    "attributes": {
+                      "Einit_m_txt": "'[0, 0, 0]'",
+                      "epsilonr_txt": "'(1+0j)'",
+                      "mode_settings": "{'Rect(MM)': {'retained': 'TE(1,0) TE(2,0) TE(3,0) TE(4,0) TE(5,0) TE(6,0)', 'excitation': {'TE(1,0)': {'power': '1.0', 'phase': '0.0'}, 'TE(2,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(3,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(4,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(5,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(6,0)': {'power': '0.0', 'phase': '0.0'}}, 'candidate_count': None}}",
+                      "modemn": "'Rect(MM)'",
+                      "mur_txt": "'(1+0j)'",
+                      "port_idx": "'1'",
+                      "sel_index_txt": "'1'",
+                      "sigma_txt": "'0j'"
+                    }
+                  },
+                  {
+                    "name": "Port2",
+                    "class": "petram.phys.em3d.em3d_port.EM3D_Port",
+                    "attributes": {
+                      "Einit_m_txt": "'[0, 0, 0]'",
+                      "epsilonr_txt": "'(1+0j)'",
+                      "inc_amp_txt": "'0.0'",
+                      "mode_settings": "{'Rect(MM)': {'retained': 'TE(1,0) TE(2,0) TE(3,0) TE(4,0) TE(5,0) TE(6,0)', 'excitation': {'TE(1,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(2,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(3,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(4,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(5,0)': {'power': '0.0', 'phase': '0.0'}, 'TE(6,0)': {'power': '0.0', 'phase': '0.0'}}, 'candidate_count': None}}",
+                      "modemn": "'Rect(MM)'",
+                      "mur_txt": "'(1+0j)'",
+                      "port_idx": "'2'",
+                      "sel_index_txt": "'2'",
+                      "sigma_txt": "'0j'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Pair",
+                "class": "petram.phys.em3d.em3d_model.EM3D_DefPair"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "InitialValue",
+        "class": "petram.mfem_model.MFEM_InitRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'"
+        }
+      },
+      {
+        "name": "PostProcess",
+        "class": "petram.mfem_model.MFEM_PostProcessRoot"
+      },
+      {
+        "name": "Solver",
+        "class": "petram.mfem_model.MFEM_SolverRoot",
+        "attributes": {
+          "sel_index_txt": "'remaining'"
+        },
+        "children": [
+          {
+            "name": "Parametric1",
+            "class": "petram.solver.parametric.Parametric",
+            "attributes": {
+              "scanner": "'Scan(\"freq1\", [4.0e9])'"
+            },
+            "children": [
+              {
+                "name": "Parametric1",
+                "class": "petram.solver.parametric.Parametric",
+                "attributes": {
+                  "assembly_method": "1",
+                  "scanner": "'PortScan([1, 2], propagating_only=True)'"
+                },
+                "children": [
+                  {
+                    "name": "Stationary1",
+                    "class": "petram.solver.std_solver_model.StdSolver",
+                    "attributes": {
+                      "phys_model": "'EM3D1'"
+                    },
+                    "children": [
+                      {
+                        "name": "SuperLU1",
+                        "class": "petram.solver.superlu_model.SuperLU"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "relocatable": true
+}
