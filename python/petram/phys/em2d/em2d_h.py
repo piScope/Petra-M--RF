@@ -38,9 +38,8 @@ data = (('H', VtableElement('H', type='complex',
 
 
 class Ht(VectorPhysCoefficient):
-    def __init__(self, *args, **kwargs):
-        omega = kwargs.pop('omega', 1.0)
-        self.fac = -1j*omega  # /mur
+    def __init__(self, *args, fac, **kwargs):
+        self.fac = fac
         self.nor = None
         super(Ht, self).__init__(*args, **kwargs)
 
@@ -63,9 +62,8 @@ class Ht(VectorPhysCoefficient):
 
 
 class Hz(PhysCoefficient):
-    def __init__(self, *args, **kwargs):
-        omega = kwargs.pop('omega', 1.0)
-        self.fac = -1j*omega  # /mur
+    def __init__(self, *args, fac, **kwargs):
+        self.fac = fac
         super(Hz, self).__init__(*args, **kwargs)
 
     def Eval(self, T, ip):
@@ -104,22 +102,23 @@ class EM2D_H(EM2D_Bdry):
         else:
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
-        from petram.phys.phys_const import mu0, epsilon0
-        freq, omega = self.get_root_phys().get_freq_omega()
+        phys = self.get_root_phys()
+        _, omega = phys.get_freq_omega()
+        fac = -1j * omega * phys.get_coeff_norm()
 
         h = self.vt.make_value_or_expression(self)
         if kfes == 0:
-            coeff1 = Ht(2, h[0],  self.get_root_phys().ind_vars,
+            coeff1 = Ht(2, h[0],  phys.ind_vars,
                         self._local_ns, self._global_ns,
-                        real=real, omega=omega)
+                        real=real, fac=fac)
             self.add_integrator(engine, 'H', coeff1,
                                 b.AddBoundaryIntegrator,
                                 mfem.VectorFEDomainLFIntegrator)
 
         else:
-            coeff1 = Hz(h[0],  self.get_root_phys().ind_vars,
+            coeff1 = Hz(h[0],  phys.ind_vars,
                         self._local_ns, self._global_ns,
-                        real=real, omega=omega)
+                        real=real, fac=fac)
             self.add_integrator(engine, 'H', coeff1,
                                 b.AddBoundaryIntegrator,
                                 mfem.BoundaryLFIntegrator)
