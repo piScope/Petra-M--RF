@@ -382,13 +382,13 @@ class EM3D(EMPhysModule):
             # Js : surface current (n x B / mu)
             addc_expression(v, 'Js', suffix, ind_vars,
                             '(cross([nx, ny, nz], inv(mur).dot(B))/mu0)[0]',
-                            ['nx', 'ny', 'nz', 'B', 'mur', 'mu0'], 0)
+                            ['B', 'mur'], 0)
             addc_expression(v, 'Js', suffix, ind_vars,
                             '(cross([nx, ny, nz], inv(mur).dot(B))/mu0)[1]',
-                            ['nx', 'ny', 'nz', 'B', 'mur', 'mu0'], 1)
+                            ['B', 'mur'], 1)
             addc_expression(v, 'Js', suffix, ind_vars,
                             '(cross([nx, ny, nz], inv(mur).dot(B))/mu0)[2]',
-                            ['nx', 'ny', 'nz', 'B', 'mur', 'mu0'], 2)
+                            ['B', 'mur'], 2)
 
         elif name.startswith('psi'):
             add_scalar(v, 'psi', suffix, ind_vars, solr, soli)
