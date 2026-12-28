@@ -291,14 +291,14 @@ class EM2D(EMPhysModule):
             add_scalar(v, 'psi', suffix, ind_vars, solr, soli)
 
         add_expression(v, 'E', suffix, ind_vars, 'array([Ex, Ey, Ez])',
-                       ['Ex', 'Ey', 'Ez'])
+                       ['E'])
 
         addc_expression(v, 'B', suffix, ind_vars,
                         '-1j/omega*(-1j*kz*Ey + gradEy)',
-                        ['m_mode', 'E', 'omega'], 0)
+                        ['E', 'omega', 'kz'], 0)
         addc_expression(v, 'B', suffix, ind_vars,
                         '-1j/omega*(1j*kz*Ex - gradEx)',
-                        ['m_mode', 'E', 'omega'], 1)
+                        [ 'E', 'omega', 'kz'], 1)
         add_expression(v, 'B', suffix, ind_vars,
                        'array([Bx, By, Bz])',
                        ['B'])
@@ -320,10 +320,10 @@ class EM2D(EMPhysModule):
     def get_fes_for_dep(self, unknown_name, soldict):
         keys = soldict.keys()
         for k in keys:
-            if unknown_name.startswith('phi'):
+            if unknown_name.startswith('psi'):
                 if k.startswith('psi'):
                     break
-            elif unknown_name.startswith('Et'):
+            elif unknown_name.startswith('Exy'):
                 if k.startswith('Exy'):
                     break
             else:
