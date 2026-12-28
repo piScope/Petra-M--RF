@@ -52,8 +52,8 @@ class Jext_t(PhysCoefficient):  # i \omega Jext_phi
 '''
 
 
-def JextCoeff(exprs, ind_vars, l, g, omega):
-    fac = 1j * omega
+def JextCoeff(exprs, ind_vars, l, g, omega, cnorm):
+    fac = 1j * omega * cnorm
     coeff = VCoeff(3, exprs, ind_vars, l, g, return_complex=True, scale=fac)
     return coeff
 
@@ -79,11 +79,12 @@ class EM2Da_ExtJ(EM2Da_Domain):
             else:
                 dprint1("Add LF contribution(imag)" + str(self._sel_index))
             freq, omega = self.get_root_phys().get_freq_omega()
+            cnorm = self.get_root_phys().get_coeff_norm()
             f_name = self.vt.make_value_or_expression(self)
             ind_vars = self.get_root_phys().ind_vars
 
             jext = JextCoeff(f_name[0], ind_vars, self._local_ns, self._global_ns,
-                             omega)
+                             omega, cnorm)
 
             def rjext_p(ptx, jext):
                 return np.array((jext[0]*ptx[0], jext[2]*ptx[0]), dtype=np.complex128)

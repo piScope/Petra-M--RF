@@ -58,8 +58,8 @@ class Jsurf(VectorPhysCoefficient):
 '''
 
 
-def JsurfCoeff(exprs, ind_vars, l, g, omega):
-    fac = -1j * omega
+def JsurfCoeff(exprs, ind_vars, l, g, omega, cnorm):
+    fac = -1j * omega * cnorm
     coeff = VCoeff(3, exprs, ind_vars, l, g, return_complex=True, scale=fac)
     return coeff
 
@@ -86,6 +86,7 @@ class EM3D_SurfJ(EM3D_Bdry):
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
         freq, omega = self.get_root_phys().get_freq_omega()
+        cnorm = self.get_root_phys().get_coeff_norm()
         f_name = self.vt.make_value_or_expression(self)
 
         '''
@@ -95,7 +96,7 @@ class EM3D_SurfJ(EM3D_Bdry):
         '''
         self.set_integrator_realimag_mode(real)
         coeff1 = JsurfCoeff(f_name[0],  self.get_root_phys().ind_vars,
-                            self._local_ns, self._global_ns, omega)
+                            self._local_ns, self._global_ns, omega, cnorm)
 
         self.add_integrator(engine, 'surfJ', coeff1,
                             b.AddBoundaryIntegrator,

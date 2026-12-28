@@ -45,10 +45,9 @@ data = (('surfJ', VtableElement('surfJ', type='complex',
 
 
 class rJsurfp(VectorPhysCoefficient):
-    def __init__(self, *args, **kwargs):
-        omega = kwargs.pop('omega', 1.0)
+    def __init__(self, *args, fac, **kwargs):
         self.mur = kwargs.pop('mur', 1.0)
-        self.fac = -1j*omega
+        self.fac = fac
         super(rJsurfp, self).__init__(*args, **kwargs)
 
     def EvalValue(self, x):
@@ -62,10 +61,9 @@ class rJsurfp(VectorPhysCoefficient):
 
 
 class Jsurft(PhysCoefficient):
-    def __init__(self, *args, **kwargs):
-        omega = kwargs.pop('omega', 1.0)
+    def __init__(self, *args, fac, **kwargs):
         self.mur = kwargs.pop('mur', 1.0)
-        self.fac = -1j*omega
+        self.fac = fac
         super(rJsurfp, self).__init__(*args, **kwargs)
 
     def EvalValue(self, x):
@@ -99,12 +97,13 @@ class EM2Da_SurfJ(EM2Da_Bdry):
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
         freq, omega = self.get_root_phys().get_freq_omega()
+        cnorm = self.get_root_phys().get_coeff_norm()
         f_name = self.vt.make_value_or_expression(self)
 
         if kfes == 0:
             coeff1 = rJsurfp(2, f_name[0],  self.get_root_phys().ind_vars,
                              self._local_ns, self._global_ns,
-                             real=real, omega=omega,)
+                             real=real, fac=-1j * omega * cnorm,)
             self.add_integrator(engine, 'surfJ', coeff1,
                                 b.AddBoundaryIntegrator,
                                 mfem.VectorFEDomainLFIntegrator)
@@ -112,7 +111,7 @@ class EM2Da_SurfJ(EM2Da_Bdry):
         elif kfes == 1:
             coeff1 = Jsurft(f_name[0],  self.get_root_phys().ind_vars,
                             self._local_ns, self._global_ns,
-                            real=real, omega=omega,)
+                            real=real, fac=-1j * omega * cnorm,)
             self.add_integrator(engine, 'surfJ', coeff1,
                                 b.AddBoundaryIntegrator,
                                 mfem.DomainLFIntegrator)

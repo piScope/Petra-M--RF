@@ -18,7 +18,7 @@
       with hysteresis.
 
       Therefore we use in (1)
-          \gamma = j \omega / Z(\omega) 
+          \gamma = -j \omega / Z(\omega) 
           Q = 0
       and, the surface integral 
           - \gamma \int F \dot (n \times n \times E) d\Omega 
@@ -30,7 +30,7 @@
 
       1) Using \sigma, \epsilon, \mu, we define the impedance as
 
-          Z(\omega) = sqrt((j \omega \mu))/(\sigam + j\omega \epsilon))
+          Z(\omega) = sqrt((-j \omega \mu))/(\sigam - j\omega \epsilon))
 
       or directrly specify Z(\omega).
 
@@ -90,7 +90,7 @@ from petram.phys.coefficient import SCoeff
 from petram.phys.phys_const import mu0, epsilon0
 
 class ImpedanceByEMS(mfem.PyCoefficient):
-   def __init__(self, ems,  ind_vars, l, g, omega, real):
+   def __init__(self, ems,  ind_vars, l, g, omega, cnorm, real):
        self.e = [SCoeff([ems[0]], ind_vars, l, g, real=True),
                  SCoeff([ems[0]], ind_vars, l, g, real=False)]
        self.m = [SCoeff([ems[1]], ind_vars, l, g, real=True),
@@ -99,6 +99,7 @@ class ImpedanceByEMS(mfem.PyCoefficient):
                  SCoeff([ems[2]], ind_vars, l, g, real=False)]
 
        self.omega = omega
+       self.cnorm = cnorm
        self.real = real
        mfem.PyCoefficient.__init__(self)
 
@@ -109,26 +110,27 @@ class ImpedanceByEMS(mfem.PyCoefficient):
        s = self.s[0].Eval(T, ip) + 1j* self.s[1].Eval(T, ip)
 
        omega = self.omega
-       z = np.sqrt((1j*omega*mu0*m)/(s + 1j*omega*e*epsilon0))
-       gamma = -1j*omega/z
+       z = np.sqrt((-1j*omega*mu0*m)/(s - 1j*omega*e*epsilon0))
+       gamma = -1j*omega*self.cnorm/z
        if self.real:
            return gamma.real
        else:
            return gamma.imag
 
 class ImpedanceByZ(mfem.PyCoefficient):
-   def __init__(self, z,  ind_vars, l, g, omega, real):
+   def __init__(self, z,  ind_vars, l, g, omega, cnorm, real):
        self.z = [SCoeff([z[0]], ind_vars, l, g, real=True),
                  SCoeff([z[0]], ind_vars, l, g, real=False)]
 
        self.omega = omega
+       self.cnorm = cnorm
        self.real = real
        mfem.PyCoefficient.__init__(self)
 
    def Eval(self, T, ip):
        z = self.z[0].Eval(T, ip) + 1j* self.z[1].Eval(T, ip)
        omega = self.omega
-       gamma = -1j*omega/z
+       gamma = -1j*omega*self.cnorm/z
        if self.real:
            return gamma.real
        else:
@@ -153,6 +155,7 @@ class EM3D_Impedance(EM3D_Bdry):
             dprint1("Add BF contribution(imag)" + str(self._sel_index))
 
         freq, omega = self.get_root_phys().get_freq_omega()        
+        cnorm = self.get_root_phys().get_coeff_norm()
         mode, parameters = self.vt.make_value_or_expression(self)[0]
 
         ind_vars = self.get_root_phys().ind_vars
@@ -162,26 +165,26 @@ class EM3D_Impedance(EM3D_Bdry):
         if mode == 'e/m/s':
             er, mr, s  = parameters
             try:
-               z = np.sqrt((1j*omega*mu0*mr)/(s + 1j*omega*er*epsilon0))
-               gamma = -1j*omega/z
+               z = np.sqrt((-1j*omega*mu0*mr)/(s - 1j*omega*er*epsilon0))
+               gamma = -1j*omega*cnorm/z
                coeff = SCoeff([gamma], ind_vars, l, g, real=real)
                #assert False, "cause error"
             except:
                #import traceback
                #traceback.print_exc()
-               coeff = ImpedanceByEMS(parameters, ind_vars, l, g, omega, real)
+               coeff = ImpedanceByEMS(parameters, ind_vars, l, g, omega, cnorm, real)
 
         else:
             z  = parameters[0]
             try:
-               gamma = -1j*omega/z
+               gamma = -1j*omega*cnorm/z
                coeff = SCoeff([gamma], ind_vars, l, g, real=real)
                dprint1("Impedance", z)
                #assert False, "cause error"
             except:
                #import traceback
                #traceback.print_exc()
-               coeff = ImpedanceByZ(parameters, ind_vars, l, g, omega, real)
+               coeff = ImpedanceByZ(parameters, ind_vars, l, g, omega, cnorm, real)
                dprint1("Impedance", parameters)                              
      
         self.add_integrator(engine, 'impedance', coeff,

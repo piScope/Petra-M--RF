@@ -39,9 +39,8 @@ data =  (('H', VtableElement('H', type='complex',
                              tip = "magnetic field" )),)
 
 class Ht(VectorPhysCoefficient):
-   def __init__(self, *args, **kwargs):
-       omega = kwargs.pop('omega', 1.0)
-       self.fac = -1j*omega  # /mur
+   def __init__(self, *args, fac, **kwargs):
+       self.fac = fac
        super(Ht, self).__init__(*args, **kwargs)
 
    def EvalValue(self, x):
@@ -71,11 +70,12 @@ class EM3D_H(EM3D_Bdry):
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
             
         freq, omega = self.get_root_phys().get_freq_omega()        
+        cnorm = self.get_root_phys().get_coeff_norm()
 
         h = self.vt.make_value_or_expression(self)
         coeff1 = Ht(3, h[0],  self.get_root_phys().ind_vars,
                            self._local_ns, self._global_ns,
-                           real = real, omega = omega)
+                           real = real, fac=-1j * omega * cnorm)
         self.add_integrator(engine, 'H', coeff1,
                             b.AddBoundaryIntegrator,
                             mfem.VectorFEBoundaryTangentLFIntegrator)

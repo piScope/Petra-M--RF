@@ -28,9 +28,9 @@ data = (('jext', VtableElement('jext', type='complex',
 #from petram.phys.coefficient import PyComplexVectorSliceCoefficient as ComplexVectorSlice
 
 
-def jwJ_Coeff(exprs, ind_vars, l, g, omega):
+def jwJ_Coeff(exprs, ind_vars, l, g, omega, cnorm):
     # iomega x Jext
-    fac = 1j * omega
+    fac = 1j * omega * cnorm
     return VCoeff(3, exprs, ind_vars, l, g, return_complex=True, scale=fac)
 
 def domain_constraints():
@@ -53,11 +53,12 @@ class EM2D_ExtJ(EM2D_Domain):
             else:
                 dprint1("Add LF contribution(imag)" + str(self._sel_index))
             freq, omega = self.get_root_phys().get_freq_omega()
+            cnorm = self.get_root_phys().get_coeff_norm()
             f_name = self.vt.make_value_or_expression(self)
             self.set_integrator_realimag_mode(real)
 
             jwJ = jwJ_Coeff(f_name[0], self.get_root_phys().ind_vars,
-                            self._local_ns, self._global_ns, omega)
+                            self._local_ns, self._global_ns, omega, cnorm)
 
             if kfes == 0:
                 #jwJ01 = ComplexVectorSlice(jwJ, [0,1])

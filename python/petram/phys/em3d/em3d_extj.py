@@ -36,8 +36,8 @@ class Jext(VectorPhysCoefficient):
 '''
 
 
-def JextCoeff(exprs, ind_vars, l, g, omega):
-    fac = 1j * omega
+def JextCoeff(exprs, ind_vars, l, g, omega, cnorm):
+    fac = 1j * omega * cnorm
     coeff = VCoeff(3, exprs, ind_vars, l, g, return_complex=True, scale=fac)
     return coeff
 
@@ -65,6 +65,7 @@ class EM3D_ExtJ(EM3D_Domain):
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
         freq, omega = self.get_root_phys().get_freq_omega()
+        cnorm = self.get_root_phys().get_coeff_norm()
         f_name = self.vt.make_value_or_expression(self)
 
         # coeff1 = Jext(3, f_name[0],  self.get_root_phys().ind_vars,
@@ -72,7 +73,7 @@ class EM3D_ExtJ(EM3D_Domain):
         #                    real = real, omega = omega)
         self.set_integrator_realimag_mode(real)
         coeff1 = JextCoeff(f_name[0],  self.get_root_phys().ind_vars,
-                           self._local_ns, self._global_ns, omega)
+                           self._local_ns, self._global_ns, omega, cnorm)
 
         self.add_integrator(engine, 'jext', coeff1,
                             b.AddDomainIntegrator,
