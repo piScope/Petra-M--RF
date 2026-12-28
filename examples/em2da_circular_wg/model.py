@@ -94,6 +94,7 @@ from petram.phys.em2da.em2da_model import EM2Da_DefBdry
 from petram.phys.em2da.em2da_axis import EM2Da_Axis
 from petram.phys.em2da.em2da_pec import EM2Da_PEC
 from petram.phys.em2da.em2da_h import EM2Da_H
+from petram.phys.em2da.em2da_port import EM2Da_Port
 from petram.phys.em2da.em2da_model import EM2Da_DefPair
 from petram.mfem_model import MFEM_InitRoot
 from petram.mfem_model import MFEM_PostProcessRoot
@@ -134,20 +135,43 @@ def make_model():
     obj12.sel_index_txt = '1'
     obj12.t_mode_txt = 'harmonic'
     obj13 = obj11.add_node(name = "WallAndCap", cls = EM2Da_PEC, version=saved_data_version)
-    obj13.sel_index_txt = '2, 4'
+    obj13.sel_index_txt = '2'
     obj14 = obj11.add_node(name = "TE11Drive", cls = EM2Da_H, version=saved_data_version)
+    obj14.enabled = False
     obj14.sel_index_txt = '3'
     obj14.ht_r_txt = '=-drive_factor * ephi_profile(r)'
     obj14.ht_phi_txt = '=drive_factor * er_profile(r)'
     obj14.ht_z_txt = '0.0'
-    obj15 = obj8.add_node(name = "Pair", cls = EM2Da_DefPair, version=saved_data_version)
-    obj16 = obj1.add_node(name = "InitialValue", cls = MFEM_InitRoot, version=saved_data_version)
-    obj17 = obj1.add_node(name = "PostProcess", cls = MFEM_PostProcessRoot, version=saved_data_version)
-    obj18 = obj1.add_node(name = "Solver", cls = MFEM_SolverRoot, version=saved_data_version)
-    obj19 = obj18.add_node(name = "SolveStep1", cls = SolveStep, version=saved_data_version)
-    obj20 = obj19.add_node(name = "Stationary1", cls = StdSolver, version=saved_data_version)
-    obj20.phys_model = 'EM2Da1'
-    obj21 = obj20.add_node(name = "SuperLU1", cls = SuperLU, version=saved_data_version)
+    obj15 = obj11.add_node(name = "Port1", cls = EM2Da_Port, version=saved_data_version)
+    obj15.sel_index_txt = '3'
+    obj15.inc_amp_txt = '(1+0j)'
+    obj15.inc_phase_txt = '0.0'
+    obj15.epsilonr_txt = '(1+0j)'
+    obj15.mur_txt = '(1+0j)'
+    obj15.sigma_txt = 'sigma0'
+    obj15.t_mode_txt = 'harmonic'
+    obj15.port_idx = '1'
+    obj15.modemn = 'Circular(MM)'
+    obj15.mode_settings = {'Circular(MM)': {'retained': 'TE(1,1) TM(1,1) TE(1,2)', 'excitation': {'TE(1,1)': {'power': '1', 'phase': '0'}, 'TM(1,1)': {'power': '0', 'phase': '0'}, 'TE(1,2)': {'power': '0', 'phase': '0'}}, 'candidate_count': 6}}
+    obj16 = obj11.add_node(name = "Port2", cls = EM2Da_Port, version=saved_data_version)
+    obj16.sel_index_txt = '4'
+    obj16.inc_amp_txt = '(1+0j)'
+    obj16.inc_phase_txt = '0.0'
+    obj16.epsilonr_txt = '(1+0j)'
+    obj16.mur_txt = '(1+0j)'
+    obj16.sigma_txt = 'sigma0'
+    obj16.t_mode_txt = 'harmonic'
+    obj16.port_idx = '2'
+    obj16.modemn = 'Circular(MM)'
+    obj16.mode_settings = {'Circular(MM)': {'retained': 'TE(1,1) TM(1,1) TE(1,2)', 'excitation': {'TE(1,1)': {'power': '0', 'phase': '0'}, 'TM(1,1)': {'power': '0', 'phase': '0'}, 'TE(1,2)': {'power': '0', 'phase': '0'}}, 'candidate_count': 6}}
+    obj17 = obj8.add_node(name = "Pair", cls = EM2Da_DefPair, version=saved_data_version)
+    obj18 = obj1.add_node(name = "InitialValue", cls = MFEM_InitRoot, version=saved_data_version)
+    obj19 = obj1.add_node(name = "PostProcess", cls = MFEM_PostProcessRoot, version=saved_data_version)
+    obj20 = obj1.add_node(name = "Solver", cls = MFEM_SolverRoot, version=saved_data_version)
+    obj21 = obj20.add_node(name = "SolveStep1", cls = SolveStep, version=saved_data_version)
+    obj22 = obj21.add_node(name = "Stationary1", cls = StdSolver, version=saved_data_version)
+    obj22.phys_model = 'EM2Da1'
+    obj23 = obj22.add_node(name = "SuperLU1", cls = SuperLU, version=saved_data_version)
     source_dir = os.path.dirname(os.path.realpath(__file__))
     obj1['General'].model_source = source_dir
     return obj1

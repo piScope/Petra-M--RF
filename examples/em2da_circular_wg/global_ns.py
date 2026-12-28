@@ -5,9 +5,9 @@ from scipy.special import j1, jnp_zeros, jvp
 radius = 0.01
 length = 0.20
 frequency = 10e9
-sigma0 = 0.05
+sigma0 = 0.01
 harmonic = 1  # use +1 or -1
-field_order = 2
+field_order = 3
 nr0 = 12
 nz0 = 120
 

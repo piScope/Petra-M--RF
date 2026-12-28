@@ -87,17 +87,50 @@
                     "name": "WallAndCap",
                     "class": "petram.phys.em2da.em2da_pec.EM2Da_PEC",
                     "attributes": {
-                      "sel_index_txt": "'2, 4'"
+                      "sel_index_txt": "'2'"
                     }
                   },
                   {
                     "name": "TE11Drive",
                     "class": "petram.phys.em2da.em2da_h.EM2Da_H",
                     "attributes": {
+                      "enabled": "False",
                       "ht_phi_txt": "'=drive_factor * er_profile(r)'",
                       "ht_r_txt": "'=-drive_factor * ephi_profile(r)'",
                       "ht_z_txt": "'0.0'",
                       "sel_index_txt": "'3'"
+                    }
+                  },
+                  {
+                    "name": "Port1",
+                    "class": "petram.phys.em2da.em2da_port.EM2Da_Port",
+                    "attributes": {
+                      "epsilonr_txt": "'(1+0j)'",
+                      "inc_amp_txt": "'(1+0j)'",
+                      "inc_phase_txt": "'0.0'",
+                      "mode_settings": "{'Circular(MM)': {'retained': 'TE(1,1) TM(1,1) TE(1,2)', 'excitation': {'TE(1,1)': {'power': '1', 'phase': '0'}, 'TM(1,1)': {'power': '0', 'phase': '0'}, 'TE(1,2)': {'power': '0', 'phase': '0'}}, 'candidate_count': 6}}",
+                      "modemn": "'Circular(MM)'",
+                      "mur_txt": "'(1+0j)'",
+                      "port_idx": "'1'",
+                      "sel_index_txt": "'3'",
+                      "sigma_txt": "'sigma0'",
+                      "t_mode_txt": "'harmonic'"
+                    }
+                  },
+                  {
+                    "name": "Port2",
+                    "class": "petram.phys.em2da.em2da_port.EM2Da_Port",
+                    "attributes": {
+                      "epsilonr_txt": "'(1+0j)'",
+                      "inc_amp_txt": "'(1+0j)'",
+                      "inc_phase_txt": "'0.0'",
+                      "mode_settings": "{'Circular(MM)': {'retained': 'TE(1,1) TM(1,1) TE(1,2)', 'excitation': {'TE(1,1)': {'power': '0', 'phase': '0'}, 'TM(1,1)': {'power': '0', 'phase': '0'}, 'TE(1,2)': {'power': '0', 'phase': '0'}}, 'candidate_count': 6}}",
+                      "modemn": "'Circular(MM)'",
+                      "mur_txt": "'(1+0j)'",
+                      "port_idx": "'2'",
+                      "sel_index_txt": "'4'",
+                      "sigma_txt": "'sigma0'",
+                      "t_mode_txt": "'harmonic'"
                     }
                   }
                 ]

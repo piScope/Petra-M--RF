@@ -6,7 +6,6 @@ import numpy as np
 from petram.mfem_config import use_parallel
 from petram.phys.common.em_base import incident_amplitude_from_power
 from petram.phys.em2da.em2da_base import EM2Da_Bdry
-from petram.phys.phys_model import Phys
 from petram.phys.vtable import VtableElement, Vtable
 
 import petram.debug as debug
@@ -51,15 +50,6 @@ class EM2Da_Port(EM2Da_Bdry):
     vt = Vtable(data)
     mode_choices = ('Sinusoidal TE', 'Circular(MM)', 'Coax(MM)', 'Parallel-plate(MM)')
     panel_parameters = ('epsilonr', 'mur', 'sigma', 't_mode')
-
-    def __init__(self, mode='TE', mn='0,1', inc_amp='1',
-                 inc_phase='0', port_idx=1):
-        super(EM2Da_Port, self).__init__(mode=mode,
-                                         mn=mn,
-                                         inc_amp=inc_amp,
-                                         inc_phase=inc_phase,
-                                         port_idx=port_idx)
-        Phys.__init__(self)
 
     def attribute_set(self, v):
         super(EM2Da_Port, self).attribute_set(v)
@@ -208,6 +198,17 @@ class EM2Da_Port(EM2Da_Bdry):
             return '--'
         return f'{power*candidate.forward_fraction:.6g}' if np.isfinite(power) else '--'
 
+    @staticmethod
+    def _mode_restriction(choice, harmonic, mode):
+        if mode.family == 'TEM':
+            if choice != 'Coax(MM)' or harmonic != 0:
+                return 'TEM requires a coaxial aperture at m=0.'
+        elif mode.n < 1:
+            return 'Retain TE or TM modes of positive order.'
+        elif mode.m != harmonic:
+            return f'The aperture uses m={harmonic}.'
+        return None
+
     def on_select_modes(self, choice, event):
         import wx
         from ifigure.utils.edit_list import SelectableELP
@@ -231,14 +232,7 @@ class EM2Da_Port(EM2Da_Bdry):
                 mode = parse_mode_label(candidate.label)
             except ValueError as error:
                 return str(error)
-            if choice == 'Coax(MM)':
-                if mode.family != 'TEM' or harmonic != 0:
-                    return 'This coaxial port supports only TEM at m=0.'
-            elif mode.family == 'TEM' or mode.n < 1:
-                return 'Retain TE or TM modes of positive order.'
-            elif mode.m != harmonic:
-                return f'The aperture uses m={harmonic}.'
-            return None
+            return self._mode_restriction(choice, harmonic, mode)
 
         mesh = None if engine is None else engine.get_mesh(mm=self)
         provider = None
@@ -252,9 +246,6 @@ class EM2Da_Port(EM2Da_Bdry):
                 geometry, parameters = self._analyze_aperture(engine, mesh, choice, harmonic)
 
                 def candidates(count):
-                    if choice == 'Coax(MM)':
-                        count = None if count is None else max(2, count)
-                        return enumerate_mode_candidates(geometry, parameters, count)
                     selectable = enumerate_mode_candidates(geometry, parameters, count,
                                                            harmonic=harmonic)
                     display_count = len(selectable) if count is None else count
@@ -349,14 +340,14 @@ class EM2Da_Port(EM2Da_Bdry):
         if self.modemn is None:
             return (f'TE({self._mode()},{self._sinusoidal_order()})',)
         labels = tuple(self._mode_settings_for(self.modemn)['retained'].split())
-        if self.modemn == 'Coax(MM)' and labels != ('TEM',):
-            raise ValueError('Coax(MM) currently requires TEM as its only retained mode.')
         if not labels or len(set(labels)) != len(labels):
             raise ValueError('Select at least one retained mode and retain each mode only once.')
         return labels
 
     def _field_spaces(self):
-        return (0,) if self.modemn == 'Coax(MM)' else (0, 1)
+        if self.modemn == 'Coax(MM)' and self._retained_labels() == ('TEM',):
+            return (0,)
+        return (0, 1)
 
     def _is_radial(self):
         return self.modemn in (None, 'Parallel-plate(MM)')
@@ -369,16 +360,18 @@ class EM2Da_Port(EM2Da_Bdry):
 
         harmonic = self._mode()
         modes = [parse_mode_label(label) for label in self._retained_labels()]
-        if self.modemn == 'Coax(MM)' and harmonic != 0:
-            raise ValueError('Coaxial TEM requires port harmonic m=0.')
-        if self.modemn != 'Coax(MM)' and any(
-                mode.family not in ('TE', 'TM') or mode.m != harmonic for mode in modes):
-            raise ValueError(f'The port requires TE/TM modes with m={harmonic}.')
+        for mode in modes:
+            error = self._mode_restriction(self.modemn, harmonic, mode)
+            if error:
+                raise ValueError(error)
         mesh = engine.get_emesh(mm=self)
         geometry, parameters = self._analyze_aperture(
             engine, mesh, self.modemn, harmonic, selection=set(self._sel_index))
         cnorm = self.get_root_phys().get_coeff_norm()
         profiles = [generate_portprofile_2da(geometry, mode, parameters) for mode in modes]
+        self._propagating_modes = tuple(
+            parameters.omega**2*profile.epsilon.real*profile.mu.real > profile.kc**2
+            for profile in profiles)
         self._outgoing_coefficients = [
             analytical_port_coefficients_2da(profile, cnorm) for profile in profiles]
         self._projection_tests = [self._electric_projection_tests(profile) for profile in profiles]
@@ -388,7 +381,7 @@ class EM2Da_Port(EM2Da_Bdry):
                                  for mode in modes]
             self._incoming_coefficients = [
                 analytical_port_coefficients_2da(profile, cnorm) for profile in incident_profiles]
-            if self.modemn is None and not self.sinusoidal_power_input:
+            if self.modemn is None:
                 # Saved amplitudes multiply the original -(n/b)*sin(n*pi*z/b)
                 # electric shape. Match that electric field at its first antinode.
                 order = modes[0].n
@@ -409,7 +402,7 @@ class EM2Da_Port(EM2Da_Bdry):
         def vector_test(x):
             return x[0]*electric_rz(x)
 
-        if self.modemn == 'Coax(MM)':
+        if self._field_spaces() == (0,):
             return (vector_test,)
 
         @mfem.jit.scalar(sdim=2, complex=True)
@@ -429,6 +422,27 @@ class EM2Da_Port(EM2Da_Bdry):
             power = self.eval_phys_expr(excitation['power'], 'incident power')[0]
             phase = self.eval_phys_expr(excitation['phase'], 'incident phase', chk_float=True)[0]
         return incident_amplitude_from_power(power, phase)
+
+    def set_scan_excitation(self, power, phase=None, *, mode_index=0):
+        """
+        Drive one retained mode in power units and clear the other incident drives.
+        """
+        if self.modemn is None:
+            self.sinusoidal_power_input = True
+            self.inc_amp_txt = str(power)
+            if phase is not None:
+                self.inc_phase_txt = str(phase)
+            return
+
+        selected = self._retained_labels()[mode_index]
+        settings = self._mode_settings_for(self.modemn)
+        excitation = {
+            label: {**drive, 'power': str(power if label == selected else 0.)}
+            for label, drive in settings['excitation'].items()
+        }
+        if phase is not None:
+            excitation[selected]['phase'] = str(phase)
+        self.mode_settings[self.modemn] = {**settings, 'excitation': excitation}
 
     @staticmethod
     def _boundary_integrator(kfes):

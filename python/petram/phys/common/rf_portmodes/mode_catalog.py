@@ -210,15 +210,14 @@ def _fixed_harmonic_cutoffs(geometry, parameters, harmonic):
     from itertools import count
 
     cutoff = _cutoff_function(geometry, parameters)
-    if geometry.kind == 'coax':
-        if harmonic != 0:
-            raise ValueError('Coaxial TEM requires m=0.')
-        yield 0., ('TEM',)
-    elif geometry.kind == 'radial_plate':
+    if geometry.kind == 'radial_plate':
         for order in count(1):
             yield cutoff('TE', harmonic, order), (f'TE({harmonic},{order})',
                                                    f'TM({harmonic},{order})')
-    elif geometry.kind == 'circular':
+    elif geometry.kind in ('circular', 'coax'):
+        if geometry.kind == 'coax' and harmonic == 0:
+            yield 0., ('TEM',)
+
         def cutoffs(family):
             for order in count(1):
                 yield cutoff(family, harmonic, order), (f'{family}({harmonic},{order})',)
