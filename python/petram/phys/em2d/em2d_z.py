@@ -89,14 +89,16 @@ data3 = (('Z_param', VtableElement('Z_param',
 from petram.phys.coefficient import SCoeff
 from petram.phys.phys_const import mu0, epsilon0
 
+def _complex_coefficient_parts(value, ind_vars, l, g):
+    coeff = SCoeff([value], ind_vars, l, g, return_complex=True)
+    return coeff.get_real_coefficient(), coeff.get_imag_coefficient()
+
+
 class ImpedanceByEMS(mfem.PyCoefficient):
    def __init__(self, ems,  ind_vars, l, g, omega, cnorm, real):
-       self.e = [SCoeff([ems[0]], ind_vars, l, g, real=True),
-                 SCoeff([ems[0]], ind_vars, l, g, real=False)]
-       self.m = [SCoeff([ems[1]], ind_vars, l, g, real=True),
-                 SCoeff([ems[1]], ind_vars, l, g, real=False)]
-       self.s = [SCoeff([ems[2]], ind_vars, l, g, real=True),
-                 SCoeff([ems[2]], ind_vars, l, g, real=False)]
+       self.e = _complex_coefficient_parts(ems[0], ind_vars, l, g)
+       self.m = _complex_coefficient_parts(ems[1], ind_vars, l, g)
+       self.s = _complex_coefficient_parts(ems[2], ind_vars, l, g)
 
        self.omega = omega
        self.cnorm = cnorm
@@ -119,8 +121,7 @@ class ImpedanceByEMS(mfem.PyCoefficient):
 
 class ImpedanceByZ(mfem.PyCoefficient):
    def __init__(self, z,  ind_vars, l, g, omega, cnorm, real):
-       self.z = [SCoeff([z[0]], ind_vars, l, g, real=True),
-                 SCoeff([z[0]], ind_vars, l, g, real=False)]
+       self.z = _complex_coefficient_parts(z[0], ind_vars, l, g)
 
        self.omega = omega
        self.cnorm = cnorm
