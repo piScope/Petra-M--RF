@@ -314,14 +314,3 @@ class EM1D(EMPhysModule):
                         ['B', 'E'], 'z')
 
         return v
-
-    def get_fes_for_dep(self, unknown_name, soldict):
-        keys = soldict.keys()
-
-        print(unknown_name, soldict.keys())
-        assert False,  "check if this is called"
-        k = unknown_name
-        sol = soldict[k]
-        solr = sol[0]
-        soli = sol[1] if len(sol) > 1 else None
-        return solr, soli

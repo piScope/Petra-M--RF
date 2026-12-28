@@ -316,20 +316,3 @@ class EM2D(EMPhysModule):
                         ['B', 'E'], 'z')
 
         return v
-
-    def get_fes_for_dep(self, unknown_name, soldict):
-        keys = soldict.keys()
-        for k in keys:
-            if unknown_name.startswith('psi'):
-                if k.startswith('psi'):
-                    break
-            elif unknown_name.startswith('Exy'):
-                if k.startswith('Exy'):
-                    break
-            else:
-                if k.startswith('Ez'):
-                    break
-        sol = soldict[k]
-        solr = sol[0]
-        soli = sol[1] if len(sol) > 1 else None
-        return solr, soli

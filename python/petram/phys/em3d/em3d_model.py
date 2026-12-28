@@ -403,17 +403,3 @@ class EM3D(EMPhysModule):
         #                            solr, soli)
 
         return v
-
-    def get_fes_for_dep(self, unknown_name, soldict):
-        keys = soldict.keys()
-        for k in keys:
-            if unknown_name.startswith('psi'):
-                if k.startswith('psi'):
-                    break
-            else:
-                if k.startswith('E'):
-                    break
-        sol = soldict[k]
-        solr = sol[0]
-        soli = sol[1] if len(sol) > 1 else None
-        return solr, soli

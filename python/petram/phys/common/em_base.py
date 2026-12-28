@@ -83,6 +83,17 @@ class EMPhysModule(PhysModule):
             dprint1("Error, Coefficeint normalization be a scalr real value")
         return norm
 
+    def get_fes_for_dep(self, unknown_name, soldict):
+        key = unknown_name
+        if key not in soldict:
+            for saved_name in soldict:
+                name, _, mesh_index = saved_name.rpartition('_')
+                if name == unknown_name and mesh_index.isdecimal():
+                    key = saved_name
+                    break
+        solution = soldict[key]
+        return solution[0], solution[1] if len(solution) > 1 else None
+
     def add_variables(self, v, name, solr, soli=None):
         from petram.helper.variables import add_constant
 

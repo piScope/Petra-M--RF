@@ -329,20 +329,3 @@ class EM2Da(EMPhysModule):
                                     solr, soli)
         '''
         return v
-
-    def get_fes_for_dep(self, unknown_name, soldict):
-        keys = soldict.keys()
-        for k in keys:
-            if unknown_name.startswith('phi'):
-                if k.startswith('psi'):
-                    break
-            elif unknown_name.startswith('Et'):
-                if k.startswith('Et'):
-                    break
-            else:
-                if k.startswith('rEf'):
-                    break
-        sol = soldict[k]
-        solr = sol[0]
-        soli = sol[1] if len(sol) > 1 else None
-        return solr, soli
