@@ -66,8 +66,7 @@ class PortModeDialog(DialogWithWindowList):
     setup. Geometry analysis, candidate enumeration, and plotting are not
     performed by this dialog. An optional mode_restriction(mode) returns a
     reason the mode cannot be retained or driven, or None if it is eligible.
-    With allow_pending, candidates may be selected before propagation data
-    are available. GetValue returns accepted settings as plain data.
+    GetValue returns accepted settings as plain data.
     """
 
     RETAIN, MODE, STATE, BETA_REAL, BETA_IMAG, WAVELENGTH, DECAY, POWER, PHASE, REAL_POWER = range(10)
@@ -78,7 +77,7 @@ class PortModeDialog(DialogWithWindowList):
 
     def __init__(self, parent, candidates, settings, title='Multimode port settings',
                  candidate_provider=None, diagnostic=None, forward_power=None,
-                 *, mode_restriction=None, allow_pending=False):
+                 *, mode_restriction=None):
         import wx.grid as gridlib
         super().__init__(parent, title=title, size=(1100, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -88,7 +87,6 @@ class PortModeDialog(DialogWithWindowList):
         self.diagnostic = diagnostic
         self.forward_power = forward_power
         self.mode_restriction = mode_restriction
-        self.allow_pending = allow_pending
         self._requested_count = settings['candidate_count']
         retained = settings['retained'].split()
         self._edits = {}
@@ -96,7 +94,7 @@ class PortModeDialog(DialogWithWindowList):
             excitation = settings['excitation'][label]
             self._edits[label] = dict(retain=True, **excitation)
 
-        propagated = sum(mode.propagating is True for mode in self.candidates)
+        propagated = self._propagating_count()
         count = settings['candidate_count']
         count = propagated+3 if count is None else count
         count = max(1, count, propagated)
@@ -137,6 +135,10 @@ class PortModeDialog(DialogWithWindowList):
         self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
         self.CentreOnParent()
 
+    def _propagating_count(self):
+        return sum(mode.propagating is True and self._restriction(mode) is None
+                   for mode in self.candidates)
+
     def _restriction(self, mode):
         if mode.at_cutoff:
             return 'exact cutoff is unsupported.'
@@ -144,8 +146,7 @@ class PortModeDialog(DialogWithWindowList):
             reason = self.mode_restriction(mode)
             if reason is not None:
                 return reason
-        if (mode.beta is None and self.candidate_provider is not None
-                and not self.allow_pending):
+        if mode.beta is None and self.candidate_provider is not None:
             return 'mode is unavailable for this aperture.'
         return None
 
@@ -161,6 +162,7 @@ class PortModeDialog(DialogWithWindowList):
         if self.candidates:
             self.grid.AppendRows(len(self.candidates))
         readonly_colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE)
+        unavailable_colour = readonly_colour.ChangeLightness(92)
         for row, mode in enumerate(self.candidates):
             edit = self._edits.setdefault(mode.label,
                                            {'retain': False, 'power': '0', 'phase': '0'})
@@ -186,7 +188,9 @@ class PortModeDialog(DialogWithWindowList):
                 else:
                     editable = column in (self.RETAIN, self.POWER, self.PHASE)
                 self.grid.SetReadOnly(row, column, not editable)
-                if not editable:
+                if restriction is not None:
+                    self.grid.SetCellBackgroundColour(row, column, unavailable_colour)
+                elif not editable:
                     self.grid.SetCellBackgroundColour(row, column, readonly_colour)
             self.grid.SetCellRenderer(row, self.RETAIN, gridlib.GridCellBoolRenderer())
             self.grid.SetCellEditor(row, self.RETAIN, gridlib.GridCellBoolEditor())
@@ -312,8 +316,7 @@ class PortModeDialog(DialogWithWindowList):
         for mode in self.candidates:
             if selection == 'clear':
                 self._edits[mode.label]['retain'] = False
-            elif ((mode.beta is not None or self.allow_pending)
-                  and self._restriction(mode) is None
+            elif (mode.beta is not None and self._restriction(mode) is None
                   and (selection == 'all' or mode.propagating)):
                 self._edits[mode.label]['retain'] = True
         self._fill_grid()
@@ -340,7 +343,7 @@ class PortModeDialog(DialogWithWindowList):
             if mode.label not in labels and (edit['retain'] or not is_zero_power(edit['power'])):
                 candidates.append(mode)
         self.candidates = candidates
-        propagated = sum(mode.propagating is True for mode in candidates)
+        propagated = self._propagating_count()
         self.count.SetRange(max(1, propagated), max(100000, requested))
         self._displayed_count = self.count.GetValue()
         self._fill_grid()

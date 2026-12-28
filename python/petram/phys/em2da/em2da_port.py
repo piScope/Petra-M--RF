@@ -1,48 +1,22 @@
-'''
-
-   3D port boundary condition
-
-
-    2016 5/20  first version only TE modes
-'''
-from petram.phys.vtable import VtableElement, Vtable
-from petram.mfem_config import use_parallel
-from petram.phys.phys_const import epsilon0, mu0
-from mfem.common.mpi_debug import nicePrint
-import sys
+"""
+Port boundary condition for the axisymmetric Maxwell model.
+"""
 import numpy as np
 
-from petram.model import Bdry
+from petram.mfem_config import use_parallel
+from petram.phys.common.em_base import incident_amplitude_from_power
+from petram.phys.em2da.em2da_base import EM2Da_Bdry
 from petram.phys.phys_model import Phys
-from petram.phys.em2da.em2da_base import EM2Da_Bdry, EM2Da_Domain
-
-from petram.helper.geom import connect_pairs2
-from petram.helper.geom import find_circle_center_radius
+from petram.phys.vtable import VtableElement, Vtable
 
 import petram.debug as debug
 dprint1, dprint2, dprint3 = debug.init_dprints('EM3D_Port')
 
-
 if use_parallel:
     import mfem.par as mfem
-    '''
-   from mpi4py import MPI
-   num_proc = MPI.COMM_WORLD.size
-   myid     = MPI.COMM_WORLD.rank
-   '''
 else:
     import mfem.ser as mfem
 
-'''
-  TE Mode (Ephi only)
-    Expression are based on Microwave Engineering p122 - p123.
-    Note that it consists from two terms
-       1)  \int dS W \dot n \times iwH (VectorFETangentIntegrator does this)
-       2)  an weighting to evaulate mode amplutude from the E field
-           on a boundary
-
-
-'''
 
 data = (('inc_amp', VtableElement('inc_amp', type='complex',
                                   guilabel='incoming amp',
@@ -67,151 +41,6 @@ data = (('inc_amp', VtableElement('inc_amp', type='complex',
         ('t_mode', VtableElement('t_mode', type='int', guilabel='m', default=0,
                                  tip='Signed azimuthal harmonic of the adjoining material domains')),)
 
-'''
-   E_(name)_rz  :
-   E_(name)_phi :
-   H_(name)_rz  : Vector (Hphi, Hphi)
-   H_(name)_phi : Scalar (nr Hz - nz Hr)
-
-   n x H  = (-nz * Hphi, nr*Hz - nz*Hr, nr * Hphi)
-'''
-'''
-   rectangular wg TE
-'''
-
-
-class E_TE_phi(mfem.PyCoefficient):
-    def __init__(self, bdry, real=True, amp=1.0, eps=1.0, mur=1.0):
-
-        self.real = real
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-
-        self.a, self.c = bdry.a, bdry.c
-        self.a_vec = bdry.a_vec
-        self.m, self.n = bdry.mn[0], bdry.mn[1]
-        mfem.PyCoefficient.__init__(self)
-
-    def EvalValue(self, x):
-        p = np.array(x)
-        # x, y is positive (first quadrant)
-        xx = np.sqrt(np.sum((p - self.c)**2)) / self.a  # 0 < x < 1
-        Ephi = self.m / self.a * \
-            np.sin(self.m * np.pi * xx) * (x[0])  # Ephi = -rho Ephi
-        if self.real:
-            return -Ephi.real
-        else:
-            return -Ephi.imag
-
-
-class H_TE_rz(mfem.VectorPyCoefficient):
-    def __init__(
-            self,
-            sdim,
-            phase,
-            bdry,
-            real=True,
-            amp=1.0,
-            eps=1.0,
-            mur=1.0):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-
-        self.real = real
-        self.phase = phase  # phase !=0 for incoming wave
-
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        cnorm = bdry.get_root_phys().get_coeff_norm()
-
-        self.a, self.c = bdry.a, bdry.c
-        self.a_vec = bdry.a_vec
-        self.m, self.n = bdry.mn[0], bdry.mn[1]
-
-        k = omega * np.sqrt(eps * epsilon0 * mur * mu0)
-        kc = np.abs(bdry.mn[0] * np.pi / bdry.a)
-        if kc > k:
-            raise ValueError('Mode does not propagate')
-        beta = np.sqrt(k**2 - kc**2)
-        dprint1("propagation constant:" + str(beta))
-
-        AA = omega * mur * mu0 * np.pi / kc / kc
-        self.AA = omega * beta * np.pi / kc / kc / AA * amp * cnorm
-
-    def EvalValue(self, x):
-        p = np.array(x)
-        # x, y is positive (first quadrant)
-        xx = np.sqrt(np.sum((p - self.c)**2)) / self.a  # 0 < x < 1
-        H = 1j * self.AA * self.m / self.a * np.sin(self.m * np.pi * xx)
-        H = -H * np.exp(1j * self.phase / 180. * np.pi) * self.a_vec * x[0]
-        H = np.array([H[0], 0])
-        # return np.array([1,1.])
-        if self.real:
-            return H.real
-        else:
-            return H.imag
-
-
-class H_TE_phi(mfem.PyCoefficient):
-    def __init__(self, phase, bdry, real=True, amp=1.0, eps=1.0, mur=1.0):
-        mfem.PyCoefficient.__init__(self)
-
-        self.real = real
-        self.phase = phase  # phase !=0 for incoming wave
-
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        cnorm = bdry.get_root_phys().get_coeff_norm()
-
-        self.a, self.c = bdry.a, bdry.c
-        self.a_vec = bdry.a_vec
-        self.m, self.n = bdry.mn[0], bdry.mn[1]
-
-        k = omega * np.sqrt(eps * epsilon0 * mur * mu0)
-        kc = np.abs(bdry.mn[0] * np.pi / bdry.a)
-        if kc > k:
-            raise ValueError('Mode does not propagate')
-        beta = np.sqrt(k**2 - kc**2)
-        dprint1("propagation constant:" + str(beta))
-
-        AA = omega * mur * mu0 * np.pi / kc / kc * amp
-        self.AA = omega * beta * np.pi / kc / kc / AA * cnorm
-        self.beta = beta
-        self.fac = 1 / mu0 / mur * amp
-        '''
-        AA = beta/amp/mu
-       '''
-
-    def EvalValue(self, x):
-        p = np.array(x)
-        # x, y is positive (first quadrant)
-        xx = np.sqrt(np.sum((p - self.c)**2)) / self.a  # 0 < x < 1
-        #H = 1j*self.AA* self.m/self.a*np.sin(self.m*np.pi*xx)
-        H = (-1j * self.beta - 1 / x[0]) * self.fac * \
-            self.m / self.a * np.sin(self.m * np.pi * xx)
-        H = H * np.exp(1j * self.phase / 180. * np.pi)
-        if self.real:
-            return H.real
-        else:
-            return H.imag
-
-
-H_TE_rz = None
-E_TE_rz = None
-
-
-# Ephi mode
-class E_Ephi_rz(mfem.VectorPyCoefficient):
-    pass
-
-
-class E_Ephi_phi(mfem.PyCoefficient):
-    pass
-
-
-class H_Ephi_rz(mfem.VectorPyCoefficient):
-    pass
-
-
-class H_Ephi_phi(mfem.PyCoefficient):
-    pass
-
 
 def bdry_constraints():
     return [EM2Da_Port]
@@ -221,8 +50,7 @@ class EM2Da_Port(EM2Da_Bdry):
     extra_diagnostic_print = True
     vt = Vtable(data)
     mode_choices = ('Sinusoidal TE', 'Circular(MM)', 'Coax(MM)', 'Parallel-plate(MM)')
-    legacy_parameters = ('inc_amp', 'inc_phase', 'epsilonr', 'mur')
-    panel_parameters = ('epsilonr', 'mur', 't_mode')
+    panel_parameters = ('epsilonr', 'mur', 'sigma', 't_mode')
 
     def __init__(self, mode='TE', mn='0,1', inc_amp='1',
                  inc_phase='0', port_idx=1):
@@ -239,6 +67,7 @@ class EM2Da_Port(EM2Da_Bdry):
         v['mode'] = 'TE'
         v['modemn'] = None
         v['mode_settings'] = {}
+        v['sinusoidal_power_input'] = False
         v['mn'] = [1, 0]
         v['epsilonr'] = 1.0
         v['mur'] = 1.0
@@ -248,20 +77,27 @@ class EM2Da_Port(EM2Da_Bdry):
         self.vt.attribute_set(v)
         return v
 
+    def on_created_in_tree(self):
+        super().on_created_in_tree()
+        self.sinusoidal_power_input = True
+
     def panel1_param(self):
         import wx
         from functools import partial
 
-        legacy = [['Plate order', '', 0, {}]]
-        legacy += self.vt.panel_param(self, keys=['inc_amp', 'inc_phase'])
+        single = [['Plate order', '', 0, {}]]
+        single += self.vt.panel_param(self, keys=['inc_amp', 'inc_phase'])
+        drive_tip = 'Incident electric field amplitude from the saved model.'
+        if self.sinusoidal_power_input:
+            single[1][0] = 'Incident power [W]'
+            drive_tip = 'Incident power using the unit complex-power magnitude normalization.'
         settings = [{'text': 'Mode', 'choices': list(self.mode_choices)},
-                    {'elp': legacy, 'tip': ['Order 1 gives a half-cosine field centered on the aperture. '
-                                            'Use a vertical edge with PEC at both ends and m=0.',
-                                            None, None]}]
+                    {'elp': single, 'tip': ['Order 1 gives a half-cosine field centered on the aperture. '
+                                            'Use a vertical edge with PEC at both ends.',
+                                            drive_tip, None]}]
         for choice in self.mode_choices[1:]:
             rows = [[label, '--', 0, {'style': wx.TE_READONLY | wx.BORDER_NONE}]
                     for label in ('Retained modes', 'Excitation modes', 'Powers', 'Phases [deg]')]
-            rows += self.vt.panel_param(self, keys=['sigma'])
             rows.append([None, None, 141, {'label': 'Select modes...', 'noexpand': True,
                                           'func': partial(self.on_select_modes, choice)}])
             settings.append({'elp': rows})
@@ -270,7 +106,7 @@ class EM2Da_Port(EM2Da_Bdry):
 
     def _mode_settings_for(self, choice):
         return self.mode_settings.get(choice, {'retained': '', 'excitation': {},
-                                               'candidate_count': 6})
+                                               'candidate_count': None})
 
     def _multimode_panel_value(self, choice):
         from petram.phys.common.rf_portmodes.mode_catalog import is_zero_power
@@ -281,8 +117,7 @@ class EM2Da_Port(EM2Da_Bdry):
         driven = [label for label in retained if not is_zero_power(excitation[label]['power'])]
         return [' '.join(retained) or '--', ' '.join(driven) or '--',
                 '; '.join(excitation[label]['power'] for label in driven) or '--',
-                '; '.join(excitation[label]['phase'] for label in driven) or '--',
-                *self.vt.get_panel_value(self, keys=['sigma']), None]
+                '; '.join(excitation[label]['phase'] for label in driven) or '--', None]
 
     def get_panel1_value(self):
         legacy = [str(self.mn[0])]
@@ -298,9 +133,6 @@ class EM2Da_Port(EM2Da_Bdry):
         if self.modemn is None:
             self.mn = [int(legacy[0]), *self.mn[1:]]
             self.vt.import_panel_value(self, legacy[1:], keys=['inc_amp', 'inc_phase'])
-        else:
-            branch = modes[1 + self.mode_choices.index(choice)]
-            self.vt.import_panel_value(self, branch[-2:-1], keys=['sigma'])
         self.vt.import_panel_value(self, v[2:], keys=self.panel_parameters)
 
     def _mode(self):
@@ -309,16 +141,16 @@ class EM2Da_Port(EM2Da_Bdry):
             raise ValueError('The port harmonic m must be an integer.')
         return int(mode)
 
-    def _aperture_harmonic(self, engine, mesh):
-        from petram.phys.common.rf_port_geometry import port_boundary_selection
+    def _aperture_harmonic(self, engine, mesh, selection):
+        from petram.phys.common.rf_port_geometry import _port_collect
 
-        selection = port_boundary_selection(self, mesh.bdr_attributes.ToList())
-        if not selection:
-            raise ValueError('Select the port boundary to determine its harmonic.')
         phys = self.get_root_phys()
-        engine.assign_sel_index(phys)
-        attributes = {mesh.GetAttribute(mesh.GetBdrElementAdjacentElement(i)[0])
-                      for i in range(mesh.GetNBE()) if mesh.GetBdrAttribute(i) in selection}
+
+        def adjacent_attributes():
+            return {mesh.GetAttribute(mesh.GetBdrElementAdjacentElement(i)[0])
+                    for i in range(mesh.GetNBE()) if mesh.GetBdrAttribute(i) in selection}
+
+        attributes = set().union(*_port_collect(mesh, adjacent_attributes))
         harmonics = set()
         for attr in sorted(attributes):
             domain = engine.find_domain_by_index(phys, attr, check_enabled=True)
@@ -332,54 +164,140 @@ class EM2Da_Port(EM2Da_Bdry):
             raise ValueError('The port aperture must adjoin domains with one common harmonic m.')
         return harmonics.pop()
 
+    def _analyze_aperture(self, engine, mesh, choice, harmonic, *, selection=None):
+        """
+        Analyze the same aperture and material settings for the dialog and solver.
+        """
+        from petram.phys.common.rf_port_geometry import port_boundary_selection
+        from petram.phys.common.rf_portmodes import geom_circular, geom_coax, geom_parallel_plate
+        from petram.phys.common.rf_portmodes.common import PortParameters
+
+        phys = self.get_root_phys()
+        if selection is None:
+            selection = port_boundary_selection(self, mesh.bdr_attributes.ToList())
+            if not selection:
+                raise ValueError('Select the port boundary to calculate mode candidates.')
+            engine.assign_sel_index(phys)
+
+        if choice == 'Coax(MM)':
+            analyzer = geom_coax.analyze_portgeometry_2da
+        elif choice == 'Circular(MM)':
+            analyzer = geom_circular.analyze_portgeometry_2da
+        else:
+            analyzer = geom_parallel_plate.analyze_portgeometry_2da
+        geometry = analyzer(self, mesh, selection=selection)
+        domain_harmonic = self._aperture_harmonic(engine, mesh, selection)
+        if harmonic != domain_harmonic:
+            raise ValueError(f'The port uses m={harmonic}, but its adjoining domains use m={domain_harmonic}.')
+
+        _, omega = phys.get_freq_omega()
+        keys = ('epsilonr', 'mur', 'sigma')
+        expressions = self.vt.get_panel_value(self, keys=keys)
+        epsilonr, mur, sigma = [complex(self.eval_phys_expr(str(value), name)[0])
+                                for value, name in zip(expressions, keys)]
+        if not (np.isfinite(omega) and omega > 0 and np.all(np.isfinite([epsilonr, mur, sigma]))):
+            raise ValueError('Port analysis requires a positive frequency and finite material values.')
+        return geometry, PortParameters(omega=omega, epsilonr=epsilonr, mur=mur, sigma=sigma)
+
+    def _forward_power_text(self, candidate, expression):
+        if candidate.forward_fraction is None:
+            return '--'
+        try:
+            power = abs(complex(self.eval_phys_expr(str(expression), 'incident power')[0]))
+        except (ArithmeticError, ValueError, NameError, TypeError, SyntaxError):
+            return '--'
+        return f'{power*candidate.forward_fraction:.6g}' if np.isfinite(power) else '--'
+
     def on_select_modes(self, choice, event):
         import wx
         from ifigure.utils.edit_list import SelectableELP
         from petram.phys.common.rf_port_gui import PortModeDialog
-        from petram.phys.common.rf_portmodes.mode_catalog import PortModeCandidate, parse_mode_label
+        from petram.phys.common.rf_portmodes.mode_catalog import (
+            PortModeCandidate, analyze_mode_candidates, enumerate_mode_candidates, parse_mode_label,
+        )
 
         button = event.GetEventObject()
         parent = button.GetTopLevelParent()
         engine = getattr(parent.GetParent(), 'engine', None)
+        settings = self._mode_settings_for(choice)
         try:
             harmonic = self._mode()
-            mesh = None if engine is None else engine.get_mesh(mm=self)
-            if mesh is not None:
-                domain_harmonic = self._aperture_harmonic(engine, mesh)
-                if harmonic != domain_harmonic:
-                    raise ValueError(f'The port uses m={harmonic}, but the adjoining '
-                                     f'material domains use m={domain_harmonic}.')
-        except (ValueError, NameError, TypeError, SyntaxError) as error:
+        except (ArithmeticError, ValueError, NameError, TypeError, SyntaxError) as error:
             wx.MessageBox(str(error), 'Select port modes', wx.OK | wx.ICON_ERROR, parent=parent)
             return
 
-        def candidates(count):
-            labels = ['TEM'] if choice == 'Coax(MM)' and harmonic == 0 else []
-            for order in range(1, (count+1)//2+1):
-                labels.extend(f'{family}({harmonic},{order})' for family in ('TE', 'TM'))
-            return [PortModeCandidate(label) for label in labels[:count]]
-
         def restriction(candidate):
-            mode = parse_mode_label(candidate.label)
-            if mode.family == 'TEM':
-                if choice != 'Coax(MM)' or harmonic != 0:
-                    return 'TEM requires a coaxial aperture with m=0.'
+            try:
+                mode = parse_mode_label(candidate.label)
+            except ValueError as error:
+                return str(error)
+            if choice == 'Coax(MM)':
+                if mode.family != 'TEM' or harmonic != 0:
+                    return 'This coaxial port supports only TEM at m=0.'
+            elif mode.family == 'TEM' or mode.n < 1:
+                return 'Retain TE or TM modes of positive order.'
             elif mode.m != harmonic:
-                return f'the aperture uses m={harmonic}.'
+                return f'The aperture uses m={harmonic}.'
             return None
 
-        settings = self._mode_settings_for(choice)
-        modes = candidates(settings['candidate_count'])
-        labels = {mode.label for mode in modes}
-        modes.extend(PortModeCandidate(label) for label in settings['retained'].split()
-                     if label not in labels)
+        mesh = None if engine is None else engine.get_mesh(mm=self)
+        provider = None
+        diagnostic = None
+        modes = []
+        geometry = None
+        if mesh is None or hasattr(mesh, 'GetComm'):
+            diagnostic = 'Load a serial viewer mesh to calculate port mode candidates.'
+        else:
+            try:
+                geometry, parameters = self._analyze_aperture(engine, mesh, choice, harmonic)
+
+                def candidates(count):
+                    if choice == 'Coax(MM)':
+                        count = None if count is None else max(2, count)
+                        return enumerate_mode_candidates(geometry, parameters, count)
+                    selectable = enumerate_mode_candidates(geometry, parameters, count,
+                                                           harmonic=harmonic)
+                    display_count = len(selectable) if count is None else count
+                    visible = enumerate_mode_candidates(geometry, parameters, display_count)
+                    known = {candidate.label for candidate in visible}
+                    visible.extend(candidate for candidate in selectable if candidate.label not in known)
+                    return visible
+
+                modes = candidates(settings['candidate_count'])
+            except (ArithmeticError, ValueError, NameError, TypeError, SyntaxError) as error:
+                diagnostic = str(error)
+                geometry = None
+            else:
+                provider = candidates
+
+        known = {mode.label for mode in modes}
+        retained = settings['retained'].split()
+        if choice == 'Coax(MM)' and 'TEM' not in known:
+            modes.append(PortModeCandidate('TEM'))
+            known.add('TEM')
+        for label in retained:
+            if label in known:
+                continue
+            candidate = PortModeCandidate(label)
+            if geometry is not None:
+                try:
+                    candidate, = analyze_mode_candidates(geometry, parameters, [label])
+                except (ArithmeticError, ValueError):
+                    pass
+            modes.append(candidate)
+
         dialog = PortModeDialog(parent, modes, settings, title=f'{choice} mode settings (m={harmonic})',
-                                candidate_provider=candidates, mode_restriction=restriction,
-                                allow_pending=True,
-                                diagnostic='Analytical propagation data are pending.')
+                                candidate_provider=provider, mode_restriction=restriction,
+                                diagnostic=diagnostic, forward_power=self._forward_power_text)
+        if choice == 'Parallel-plate(MM)':
+            dialog.grid.SetToolTip('Radial wavelength and decay length are asymptotic values. '
+                                   'Real forward power is evaluated at the aperture radius.')
         try:
             if dialog.ShowModal() == wx.ID_OK:
-                self.mode_settings[choice] = dialog.GetValue()
+                accepted = dialog.GetValue()
+                kept = [label for label in retained if label in accepted['excitation']]
+                accepted['retained'] = ' '.join(dict.fromkeys(kept + accepted['retained'].split()))
+                self.mode_settings[choice] = accepted
                 self.modemn = choice
                 selector = button.GetParent()
                 while not isinstance(selector, SelectableELP):
@@ -408,120 +326,178 @@ class EM2Da_Port(EM2Da_Bdry):
         return value
 
     def verify_setting(self):
-        if self.modemn is not None:
-            return False, 'Analytical EM2Da port assembly is pending', self.modemn
-        if self.isTimeDependent_RHS:
-            flag = True
-        else:
-            flag = False
-        return flag, 'Varying RHS is not set', 'This potntially causes an error with PortScan. Set it Time/NL Dep. panel '
-
-    def update_param(self):
-        self.update_inc_amp_phase()
-
-    def update_inc_amp_phase(self):
-        '''
-        set parameter
-        '''
         try:
-            self.inc_amp = self.eval_phys_expr(
-                str(self.inc_amp_txt), 'inc_amp')[0]
-            self.inc_phase = self.eval_phys_expr(
-                str(self.inc_phase_txt), 'inc_phase', chk_float=True)[0]
-        except BaseException:
-            raise ValueError("Cannot evaluate amplitude/phase to float number")
+            if self.modemn is None:
+                self._sinusoidal_order()
+            else:
+                self._retained_labels()
+        except ValueError as error:
+            return False, 'Invalid retained modes', str(error)
+        if not self.isTimeDependent_RHS:
+            return False, 'Varying RHS is not set', 'Set it in the Time/NL Dep. panel for port scans.'
+        return True, '', ''
+
+    def _sinusoidal_order(self):
+        if self.mode != 'TE':
+            raise ValueError('Sinusoidal ports require the TE mode family.')
+        order = self.mn[0]
+        if int(order) != order or order < 1:
+            raise ValueError('Sinusoidal TE requires a positive integer plate order.')
+        return int(order)
+
+    def _retained_labels(self):
+        if self.modemn is None:
+            return (f'TE({self._mode()},{self._sinusoidal_order()})',)
+        labels = tuple(self._mode_settings_for(self.modemn)['retained'].split())
+        if self.modemn == 'Coax(MM)' and labels != ('TEM',):
+            raise ValueError('Coax(MM) currently requires TEM as its only retained mode.')
+        if not labels or len(set(labels)) != len(labels):
+            raise ValueError('Select at least one retained mode and retain each mode only once.')
+        return labels
+
+    def _field_spaces(self):
+        return (0,) if self.modemn == 'Coax(MM)' else (0, 1)
+
+    def _is_radial(self):
+        return self.modemn in (None, 'Parallel-plate(MM)')
 
     def preprocess_params(self, engine):
-        if self.modemn is not None:
-            raise ValueError(f'{self.modemn}: analytical EM2Da port assembly is pending.')
-        if self._mode() != 0:
-            raise ValueError('Sinusoidal TE requires m=0.')
-        # find normal (outward) vector...
+        from petram.phys.common.rf_portmode import (
+            analytical_port_coefficients_2da, generate_portprofile_2da,
+        )
+        from petram.phys.common.rf_portmodes.mode_catalog import parse_mode_label
+
+        harmonic = self._mode()
+        modes = [parse_mode_label(label) for label in self._retained_labels()]
+        if self.modemn == 'Coax(MM)' and harmonic != 0:
+            raise ValueError('Coaxial TEM requires port harmonic m=0.')
+        if self.modemn != 'Coax(MM)' and any(
+                mode.family not in ('TE', 'TM') or mode.m != harmonic for mode in modes):
+            raise ValueError(f'The port requires TE/TM modes with m={harmonic}.')
         mesh = engine.get_emesh(mm=self)
-        fespace = engine.fespaces[self.get_root_phys().dep_vars[0]]
-        nbe = mesh.GetNBE()
-        ibe = np.array([i for i in range(nbe)
-                        if mesh.GetBdrElement(i).GetAttribute() ==
-                        self._sel_index[0]])
-        dprint1("idb", ibe)
-        el = mesh.GetBdrElement(ibe[0])
-        Tr = fespace.GetBdrElementTransformation(ibe[0])
-        rules = mfem.IntegrationRules()
-        ir = rules.Get(el.GetGeometryType(), 1)
-        Tr.SetIntPoint(ir.IntPoint(0))
-        nor = mfem.Vector(2)
-        mfem.CalcOrtho(Tr.Jacobian(), nor)
+        geometry, parameters = self._analyze_aperture(
+            engine, mesh, self.modemn, harmonic, selection=set(self._sel_index))
+        cnorm = self.get_root_phys().get_coeff_norm()
+        profiles = [generate_portprofile_2da(geometry, mode, parameters) for mode in modes]
+        self._outgoing_coefficients = [
+            analytical_port_coefficients_2da(profile, cnorm) for profile in profiles]
+        self._projection_tests = [self._electric_projection_tests(profile) for profile in profiles]
+        self._incoming_coefficients = None
+        if self._is_radial():
+            incident_profiles = [generate_portprofile_2da(geometry, mode, parameters, incoming=True)
+                                 for mode in modes]
+            self._incoming_coefficients = [
+                analytical_port_coefficients_2da(profile, cnorm) for profile in incident_profiles]
+            if self.modemn is None and not self.sinusoidal_power_input:
+                # Saved amplitudes multiply the original -(n/b)*sin(n*pi*z/b)
+                # electric shape. Match that electric field at its first antinode.
+                order = modes[0].n
+                z = geometry.ctr[2] - geometry.b/2 + geometry.b/(2*order)
+                point = np.array([geometry.a, z])
+                e_phi = incident_profiles[0].electric[1](point)/geometry.a
+                self._saved_amplitude_scale = -(order/geometry.b)/e_phi
+        self._projection_rows = None
+        self._incident_projection = None
 
-        self.norm = nor.GetDataArray().copy()
-        self.norm = self.norm / np.sqrt(np.sum(self.norm**2))
+    def _electric_projection_tests(self, profile):
+        """
+        Weight the electric trace for the meridional and scaled azimuthal spaces.
+        """
+        electric_rz, electric_q = profile.electric
 
-        dprint1("Normal Vector " + list(self.norm).__repr__())
+        @mfem.jit.vector(sdim=2, shape=(2,), complex=True)
+        def vector_test(x):
+            return x[0]*electric_rz(x)
 
-        # find rectangular shape
+        if self.modemn == 'Coax(MM)':
+            return (vector_test,)
 
-        edges = np.array([mesh.GetBdrElementEdges(i)[0]
-                          for i in ibe]).flatten()
-        d = {}
-        for x in edges:
-            d[x] = x in d
-        edges = [x for x in d.keys() if not d[x]]
-        ivert = [mesh.GetEdgeVertices(x) for x in edges]
-        ivert = connect_pairs2(ivert)[0]
+        @mfem.jit.scalar(sdim=2, complex=True)
+        def scalar_test(x):
+            return electric_q(x)/x[0] if x[0] != 0. else 0j
 
-        vv = np.vstack([mesh.GetVertexArray(i) for i in ivert])
-        self.ctr = (vv[0] + vv[-1]) / 2.0
-        dprint1("Center " + list(self.ctr).__repr__())
+        return vector_test, scalar_test
 
-    # rectangular port
-        self.a_vec = (vv[0] - vv[-1])
-        self.a = np.sqrt(np.sum(self.a_vec**2))
-        self.a_vec /= self.a
-        self.c = vv[-1]
-        dprint1("Cornor " + self.c.__repr__())
-        dprint1("Edge  " + self.a.__repr__())
-        dprint1("Edge Vec." + list(self.a_vec).__repr__())
+    def _incident_amplitude(self, label):
+        if self.modemn is None:
+            power = self.eval_phys_expr(self.inc_amp_txt, 'incident drive')[0]
+            phase = self.eval_phys_expr(self.inc_phase_txt, 'incident phase', chk_float=True)[0]
+            if not self.sinusoidal_power_input:
+                return self._saved_amplitude_scale*power*np.exp(1j*np.deg2rad(phase))
+        else:
+            excitation = self._mode_settings_for(self.modemn)['excitation'][label]
+            power = self.eval_phys_expr(excitation['power'], 'incident power')[0]
+            phase = self.eval_phys_expr(excitation['phase'], 'incident phase', chk_float=True)[0]
+        return incident_amplitude_from_power(power, phase)
 
-        Erz, Ephi = self.get_e_coeff_cls()
-        Hrz, Hphi = self.get_h_coeff_cls()
+    @staticmethod
+    def _boundary_integrator(kfes):
+        return mfem.VectorFEDomainLFIntegrator if kfes == 0 else mfem.BoundaryLFIntegrator
 
-        if self.mode == 'TE':
-            dprint1("E field pattern")
-            c1 = Ephi(self, real=True)
-            c2 = Hphi(0.0, self, real=False)
-            for p in vv:
-                dprint1(p.__repr__() + ' : ' + c1.EvalValue(p).__repr__())
-            dprint1("H field pattern")
-            for p in vv:
-                dprint1(p.__repr__() + ' : ' + c2.EvalValue(p).__repr__())
+    @staticmethod
+    def _project_trace(engine, fes, restriction, coefficient, kfes):
+        parts = []
+        for part in ('real', 'imag'):
+            trace = engine.new_gf(fes)
+            trace.Assign(0.)
+            value = getattr(coefficient, part)
+            if kfes == 0:
+                trace.ProjectBdrCoefficientTangent(value, restriction)
+            else:
+                trace.ProjectBdrCoefficient(value, restriction)
+            parts.append(engine.x2X(trace).GetDataArray().copy())
+        return parts[0] + 1j*parts[1]
 
-    def get_h_coeff_cls(self):
-        m = sys.modules[__name__]
-        c1 = getattr(m, 'H_' + self.mode + '_rz')
-        c2 = getattr(m, 'H_' + self.mode + '_phi')
-        return c1, c2
+    def _assemble_projection(self, engine):
+        """
+        Normalize the two electric trace blocks with one joint Gram matrix.
+        """
+        restriction = self.get_restriction_array(engine)
+        row_blocks = []
+        count = len(self._outgoing_coefficients)
+        gram = np.zeros((count, count), dtype=complex)
+        incident = np.zeros_like(gram) if self._is_radial() else None
+        for kfes in self._field_spaces():
+            fes = engine.get_fes(self.get_root_phys(), kfes)
+            integrator = self._boundary_integrator(kfes)
+            rows, traces = [], []
+            for (electric, _), tests in zip(self._outgoing_coefficients, self._projection_tests):
+                row_parts = []
+                for part in ('real', 'imag'):
+                    test = self.restrict_coeff(getattr(tests[kfes], part), engine, vec=kfes == 0)
+                    lf = engine.new_lf(fes)
+                    lf.AddBoundaryIntegrator(integrator(test))
+                    lf.Assemble()
+                    row_parts.append(engine.b2B(lf).GetDataArray().copy())
 
-    def get_e_coeff_cls(self):
-        m = sys.modules[__name__]
-        c1 = getattr(m, 'E_' + self.mode + '_rz')
-        c2 = getattr(m, 'E_' + self.mode + '_phi')
-        return c1, c2
+                rows.append(row_parts[0] - 1j*row_parts[1])
+                traces.append(self._project_trace(engine, fes, restriction, electric[kfes], kfes))
+
+            rows = np.asarray(rows)
+            gram += rows @ np.asarray(traces).T
+            row_blocks.append(rows)
+            if incident is not None:
+                incoming_traces = [self._project_trace(engine, fes, restriction, electric[kfes], kfes)
+                                   for electric, _ in self._incoming_coefficients]
+                incident += rows @ np.asarray(incoming_traces).T
+
+        if use_parallel:
+            comm = engine.get_emesh(mm=self).GetComm()
+            gram = comm.allreduce(gram)
+            if incident is not None:
+                incident = comm.allreduce(incident)
+        try:
+            projection = np.linalg.solve(gram, np.concatenate(row_blocks, axis=1))
+            if incident is not None:
+                self._incident_projection = np.linalg.solve(gram, incident)
+        except np.linalg.LinAlgError as error:
+            raise ValueError(f'{self.name()}: retained port traces are linearly dependent on this mesh.') from error
+        offsets = np.cumsum([block.shape[1] for block in row_blocks[:-1]])
+        return np.split(projection, offsets, axis=1)
 
     def has_lf_contribution(self, kfes):
-        self.vt.preprocess_params(self, keys=self.legacy_parameters)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
-            self, keys=self.legacy_parameters)
-        if kfes == 1:
-            if self.mode == 'TE':
-                return inc_amp != 0
-            elif self.mode == 'Ephi':
-                return inc_amp != 0
-        elif kfes == 0:
-            if self.mode == 'TE':
-                return inc_amp != 0
-            elif self.mode == 'Ephi':
-                return False
-        else:
-            return False
+        return kfes in self._field_spaces() and any(
+            self._incident_amplitude(label) != 0. for label in self._retained_labels())
 
     def add_lf_contribution(self, engine, b, real=True, kfes=0):
         if real:
@@ -529,153 +505,90 @@ class EM2Da_Port(EM2Da_Bdry):
         else:
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
-        self.vt.preprocess_params(self, keys=self.legacy_parameters)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
-            self, keys=self.legacy_parameters)
-
-        Hrz, Hphi = self.get_h_coeff_cls()
-        inc_wave = inc_amp * np.exp(1j * inc_phase / 180. * np.pi)
-        # inc_wave = inc_amp * np.exp(-1j*inc_phase/180.*np.pi)  # original...
-        #assert False, "when you use for the first time, the sign must be checked...)"
-        phase = np.angle(inc_wave) * 180 / np.pi
-        amp = np.abs(inc_wave)
-
-#        if (kfes == 0 and self.mode == 'TE'):  # E~phi B ~rz
-#            coeff = Hrz(2, phase, self, real = real, amp = amp)
-#            self.add_integrator(engine, 'inc_amp', coeff,
-#                                b.AddBoundaryIntegrator,
-#                                mfem.VectorFEDomainLFIntegrator)
-#                                mfem.VectorFEBoundaryTangentLFIntegrator)
-        if (kfes == 1 and self.mode == 'TE'):  # E~phi B ~rz
-            coeff = Hphi(phase, self, real=real, amp=amp, eps=eps, mur=mur)
-            self.add_integrator(engine, 'inc_amp', coeff,
-                                b.AddBoundaryIntegrator,
-                                mfem.BoundaryLFIntegrator)
-
-        else:
-            pass
+        integrator = self._boundary_integrator(kfes)
+        add_coefficients = mfem.VectorSumCoefficient if kfes == 0 else mfem.SumCoefficient
+        coefficients = self._outgoing_coefficients
+        sign = 1.
+        if self._incoming_coefficients is not None:
+            coefficients = self._incoming_coefficients
+            sign = -1.
+        for label, (_, magnetic) in zip(self._retained_labels(), coefficients):
+            amplitude = sign*self._incident_amplitude(label)
+            if amplitude == 0.:
+                continue
+            alpha, beta = ((amplitude.real, -amplitude.imag) if real
+                           else (amplitude.imag, amplitude.real))
+            field = magnetic[kfes]
+            coefficient = add_coefficients(field.real, field.imag, alpha, beta)
+            self.add_integrator(engine, 'inc_amp', coefficient, b.AddBoundaryIntegrator, integrator)
 
     def has_extra_DoF(self, kfes):
-        if self.mode == 'TE' and kfes == 1:
-            return True
-        return False
+        return kfes in self._field_spaces()
 
     def get_extra_NDoF(self):
         return 1
 
-    def extra_DoF_name2(self, kfes=0):
-        '''
-        default DoF name
-        '''
-        if self.mode == 'TE' and kfes == 1:
-            return self.get_root_phys().dep_vars[1]+"_port"+str(self.port_idx)
+    def extra_has_crosscoupling(self):
+        return self.modemn is not None
 
-        assert False, "should not come here"
+    def extra_names_len(self):
+        return len(self._retained_labels()) if self.extra_has_crosscoupling() else 1
+
+    def extra_DoF_name2(self, kfes=0):
+        fields = self.get_root_phys().dep_vars
+        if self.modemn is None:
+            return f'{fields[1]}_port{self.port_idx}'
+        label = self._retained_labels()[kfes]
+        suffix = label.replace('(', '_').replace(',', '_').replace(')', '').replace('-', 'm')
+        return f'{fields[0]}_port_{self.port_idx}_{suffix}'
 
     def get_probes(self):
-        if self.mode == 'TE':
-            return [self.get_root_phys().dep_vars[1]+"_port"+str(self.port_idx), ]
-        else:
-            return []
+        return [self.extra_DoF_name2(index) for index in range(self.extra_names_len())]
 
     def postprocess_extra(self, sol, flag, sol_extra):
         name = self.name() + '_' + str(self.port_idx)
         sol_extra[name] = sol.toarray()
 
     def add_extra_contribution(self, engine, **kwargs):
-        from mfem.common.chypre import LF2PyVec
-
-        kfes = kwargs.pop('kfes', 0)
+        """
+        Assemble one field block of the named outgoing-mode equation.
+        """
         dprint1("Add Extra contribution" + str(self._sel_index))
 
-        self.vt.preprocess_params(self, keys=self.legacy_parameters)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
-            self, keys=self.legacy_parameters)
+        from mfem.common.chypre import Array2PyVec, IdentityPyMat, LF2PyVec, PyVec2PyMat
 
-        Erz, Ephi = self.get_e_coeff_cls()
-        Hrz, Hphi = self.get_h_coeff_cls()
+        kfes = kwargs['kfes']
+        index = self.get_probes().index(kwargs['extra_name'])
+        if self._projection_rows is None:
+            self._projection_rows = self._assemble_projection(engine)
+        row = -self._projection_rows[kfes][index]
+        if use_parallel:
+            from mfem.common.chypre import CHypreVec
+            projection = CHypreVec(row.real.copy(), row.imag.copy())
+        else:
+            projection = row.reshape(-1, 1)
+        projection = PyVec2PyMat(projection).transpose()
+
         fes = engine.get_fes(self.get_root_phys(), kfes)
+        integrator = self._boundary_integrator(kfes)
+        _, magnetic = self._outgoing_coefficients[index]
+        forms = []
+        for part in ('real', 'imag'):
+            coefficient = self.restrict_coeff(getattr(magnetic[kfes], part), engine, vec=kfes == 0)
+            lf = engine.new_lf(fes)
+            lf.AddBoundaryIntegrator(integrator(coefficient))
+            lf.Assemble()
+            forms.append(lf)
+        column = PyVec2PyMat(LF2PyVec(*forms))
 
-        '''
-        if (kfes == 0 and self.mode == 'TE'):
-           lf1 = engine.new_lf(fes)
-           Ht = Hrz(2, 0.0, self, real = True)
-           Ht = self.restrict_coeff(Ht, engine, vec = True)
-           intg =  mfem.VectorFEDomainLFIntegrator(Ht)
-           #intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht)
-           lf1.AddBoundaryIntegrator(intg)
-           lf1.Assemble()
-           lf1i = engine.new_lf(fes)
-           Ht = Hrz(2, 0.0, self, real = False)
-           Ht = self.restrict_coeff(Ht, engine, vec = True)
-           intg =  mfem.VectorFEDomainLFIntegrator(Ht)
-           #intg = mfem.VectorFEBoundaryTangentLFIntegrator(Ht)
-           lf1i.AddBoundaryIntegrator(intg)
-           lf1i.Assemble()
-
-           from mfem.common.chypre import LF2PyVec
-           v1 = LF2PyVec(lf1, lf1i)
-           v1 *= -1
-           # output formats of InnerProduct
-           # are slightly different in parallel and serial
-           # in serial numpy returns (1,1) array, while in parallel
-           # MFEM returns a number. np.sum takes care of this.
-           return (v1, None, None, None, False)
-        '''
-        if (kfes == 1 and self.mode == 'TE'):
-
-            lf1 = engine.new_lf(fes)
-            Ht = Hphi(0.0, self, real=True, eps=eps, mur=mur)
-            Ht = self.restrict_coeff(Ht, engine)
-            intg = mfem.BoundaryLFIntegrator(Ht)
-            lf1.AddBoundaryIntegrator(intg)
-            lf1.Assemble()
-
-            lf1i = engine.new_lf(fes)
-            Ht = Hphi(0.0, self, real=False, eps=eps, mur=mur)
-            Ht = self.restrict_coeff(Ht, engine)
-            intg = mfem.BoundaryLFIntegrator(Ht)
-            lf1i.AddBoundaryIntegrator(intg)
-            lf1i.Assemble()
-
-            from mfem.common.chypre import LF2PyVec, PyVec2PyMat, Array2PyVec, IdentityPyMat
-
-            v1 = LF2PyVec(lf1, lf1i)
-            #v1 *= -1
-
-            lf2 = engine.new_lf(fes)
-            Et = Ephi(self, real=True, eps=eps, mur=mur)
-            Et = self.restrict_coeff(Et, engine)
-            intg = mfem.DomainLFIntegrator(Et)
-            lf2.AddBoundaryIntegrator(intg)
-            lf2.Assemble()
-
-            x = engine.new_gf(fes)
-            x.Assign(0.0)
-            arr = self.get_restriction_array(engine)
-            x.ProjectBdrCoefficient(Et, arr)
-
-            weight = mfem.InnerProduct(engine.x2X(x), engine.b2B(lf2))
-            v2 = LF2PyVec(lf2, None, horizontal=True)
-            v2 *= -1 / weight / 2.0
-
-            #x  = LF2PyVec(x, None)
-            # output formats of InnerProduct
-            # are slightly different in parallel and serial
-            # in serial numpy returns (1,1) array, while in parallel
-            # MFEM returns a number. np.sum takes care of this.
-            #tmp = np.sum(v2.dot(x))
-            #v2 *= -1/tmp/2.
-
-            t4 = np.array([[inc_amp * np.exp(1j * inc_phase / 180. * np.pi)]])
-
-            # convert to a matrix form
-            v1 = PyVec2PyMat(v1)
-            v2 = PyVec2PyMat(v2.transpose())
-            t4 = Array2PyVec(t4)
-            t3 = IdentityPyMat(1, diag=-1)
-
-            v2 = v2.transpose()
-
-            # return (None, v2, t3, t4, True)
-            return (v1, v2, t3, t4, True)
+        # Place the shared outgoing diagonal and incident projection RHS once.
+        if kfes == 0:
+            labels = self._retained_labels()
+            if self._incident_projection is None:
+                incident = self._incident_amplitude(labels[index])
+            else:
+                amplitudes = np.array([self._incident_amplitude(label) for label in labels])
+                incident = self._incident_projection[index] @ amplitudes
+            rhs = Array2PyVec(np.array([-incident]))
+            return column, projection, IdentityPyMat(1), rhs, True
+        return column, projection, None, None, False

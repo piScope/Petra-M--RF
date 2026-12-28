@@ -94,7 +94,9 @@ def _normal_2da(geometry):
     """
     Return the outward normal in the (r, z) section.
     """
-    return (1., 0.) if geometry.kind == 'radial_plate' else (0., geometry.norm[2])
+    if geometry.kind == 'radial_plate':
+        return (-1. if geometry.norm[0] < 0. else 1.), 0.
+    return 0., geometry.norm[2]
 
 
 def _analytical_port_coefficients_2d(profile, cnorm, normal, *, axisymmetric):
@@ -179,19 +181,26 @@ def analytical_port_coefficients_3d(profile, cnorm):
     return electric_trace, magnetic_boundary
 
 
-def generate_portprofile_2da(geometry, mode, parameters):
+def generate_portprofile_2da(geometry, mode, parameters, *, incoming=False):
     """
     Generate vector E_rz and scalar r*E_phi traces with physical H fields.
 
-    Circular and coaxial ports have an axial normal. The radial profile
-    represents the exterior toward larger r.
+    The radial profile supports an explicit incoming branch. The axial
+    coefficient adapters use the outgoing profile for both directions.
     """
+    if geometry.kind == 'radial_plate':
+        from .rf_portmodes.radial_parallel_plate import generate_portprofile
+
+        local = generate_portprofile(geometry, mode, parameters, incoming=incoming)
+        return _split_profile(local, _normal_2da(geometry), axisymmetric=True)
+    if incoming:
+        raise ValueError('The incoming profile option is for radial parallel plates.')
     if geometry.kind in ('circular', 'coax'):
         if not np.allclose(geometry.norm[:2], 0.):
             raise ValueError('An axial EM2Da port requires a normal parallel to z.')
         geometry = replace(geometry, ctr=(0., 0., geometry.ctr[2]),
                            ax1=(1., 0., 0.), ax2=(0., 1., 0.))
-    elif geometry.kind != 'radial_plate':
+    else:
         raise ValueError('EM2Da requires circular, coax, or radial_plate geometry.')
     local = generate_local_portprofile(geometry, mode, parameters)
     return _split_profile(local, _normal_2da(geometry), axisymmetric=True)

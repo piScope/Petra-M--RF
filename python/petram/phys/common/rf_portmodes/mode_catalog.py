@@ -73,7 +73,7 @@ def _cutoff_function(geometry, parameters):
     Bind the aperture dimensions and external conditions to its cutoff helper.
     """
     from functools import partial
-    from . import circular, coax, parallel_plate, rectangular
+    from . import circular, coax, parallel_plate, radial_parallel_plate, rectangular
 
     a, b = geometry.a, geometry.b
     if geometry.kind == 'rect':
@@ -85,15 +85,18 @@ def _cutoff_function(geometry, parameters):
     if geometry.kind == 'plate':
         return partial(parallel_plate.cutoff_wavenumber, period=a, gap=b,
                        floquet_phase=parameters.floquet_phase)
+    if geometry.kind == 'radial_plate':
+        return partial(radial_parallel_plate.cutoff_wavenumber, gap=b)
     raise NotImplementedError(f'Unsupported port aperture: {geometry.kind}')
 
 
-def _candidate_factory(parameters):
+def _candidate_factory(geometry, parameters):
     """
     Prepare the shared material factors for candidate classification.
     """
     from math import isfinite
     from .common import material_parameters, modal_admittance, outgoing_beta
+    from .radial_parallel_plate import incident_forward_fraction
 
     omega = parameters.omega
     epsilon, mu = material_parameters(omega, parameters.epsilonr,
@@ -106,11 +109,17 @@ def _candidate_factory(parameters):
         if not isfinite(beta.real) or not isfinite(beta.imag):
             raise ValueError(f'{label}: the calculated propagation constant is not finite.')
         fraction = None
+        propagating = bool(reference_k2 > kc**2)
         if beta != 0:
-            admittance = modal_admittance(parse_mode_label(label).family, omega, epsilon, mu, beta)
-            if admittance != 0:
-                fraction = float((admittance/abs(admittance)).real)
-        return PortModeCandidate(label, complex(beta), bool(reference_k2 > kc**2), fraction)
+            mode = parse_mode_label(label)
+            if geometry.kind == 'radial_plate':
+                fraction = incident_forward_fraction(geometry, mode, omega, epsilon, mu,
+                                                     beta, propagating)
+            else:
+                admittance = modal_admittance(mode.family, omega, epsilon, mu, beta)
+                if admittance != 0:
+                    fraction = float((admittance/abs(admittance)).real)
+        return PortModeCandidate(label, complex(beta), propagating, fraction)
 
     return candidate
 
@@ -123,7 +132,7 @@ def analyze_mode_candidates(geometry, parameters, labels):
     No retained-mode or excitation setting is changed by this calculation.
     """
     cutoff = _cutoff_function(geometry, parameters)
-    candidate = _candidate_factory(parameters)
+    candidate = _candidate_factory(geometry, parameters)
     candidates = []
     for label in labels:
         mode = parse_mode_label(label)
@@ -193,19 +202,83 @@ def _ordered_cutoffs(geometry, parameters):
         heappush(heap, (cutoff(family, m, n), family, m, n, orders))
 
 
-def enumerate_mode_candidates(geometry, parameters, candidate_count=None):
+def _fixed_harmonic_cutoffs(geometry, parameters, harmonic):
+    """
+    Yield the supported EM2Da cutoff groups at a single signed harmonic.
+    """
+    from heapq import merge
+    from itertools import count
+
+    cutoff = _cutoff_function(geometry, parameters)
+    if geometry.kind == 'coax':
+        if harmonic != 0:
+            raise ValueError('Coaxial TEM requires m=0.')
+        yield 0., ('TEM',)
+    elif geometry.kind == 'radial_plate':
+        for order in count(1):
+            yield cutoff('TE', harmonic, order), (f'TE({harmonic},{order})',
+                                                   f'TM({harmonic},{order})')
+    elif geometry.kind == 'circular':
+        def cutoffs(family):
+            for order in count(1):
+                yield cutoff(family, harmonic, order), (f'{family}({harmonic},{order})',)
+
+        yield from merge(cutoffs('TE'), cutoffs('TM'))
+    else:
+        raise ValueError(f'Fixed azimuthal harmonic is unsupported for {geometry.kind}.')
+
+
+def _radial_display_modes(geometry):
+    """
+    Yield radial mode groups ordered by transverse variation at the aperture.
+
+    The ordering wave number includes |m|/r. The physical axial cutoff
+    returned with each group remains n*pi/b.
+    """
+    from heapq import heappop, heappush
+    from math import hypot
+
+    radius, gap = geometry.a, geometry.b
+    first_kz = pi/gap
+    queue = []
+    next_m = 0
+    while True:
+        bound = hypot(next_m/radius, first_kz)
+        while not queue or bound <= queue[0][0]:
+            heappush(queue, (bound, next_m, 1))
+            next_m += 1
+            bound = hypot(next_m/radius, first_kz)
+        _, m, n = heappop(queue)
+        harmonics = (m, -m) if m else (0,)
+        labels = tuple(f'{family}({index},{n})' for index in harmonics for family in ('TE', 'TM'))
+        yield n*pi/gap, labels
+        heappush(queue, (hypot(m/radius, (n+1)*pi/gap), m, n+1))
+
+
+def enumerate_mode_candidates(geometry, parameters, candidate_count=None, *, harmonic=None):
     """
     Return all propagating modes and the longest-decaying additional modes.
 
     The default target is the propagating count plus three. Explicit targets
     below the propagating count are raised to that count. Complete cutoff
     groups and exact-cutoff diagnostics can increase the actual count.
+    With harmonic set, enumerate only the supported EM2Da channels.
+    For radial plates without a fixed harmonic, bound the display by the
+    requested count because each axial order has infinitely many harmonics.
     """
-    candidate = _candidate_factory(parameters)
+    candidate = _candidate_factory(geometry, parameters)
     candidates = []
+    if geometry.kind == 'radial_plate' and harmonic is None:
+        target = 6 if candidate_count is None else max(1, candidate_count)
+        for kc, labels in _radial_display_modes(geometry):
+            candidates.extend(candidate(label, kc) for label in labels)
+            if len(candidates) >= target:
+                return candidates
     target = candidate_count
     previous_kc = None
-    for kc, labels in _ordered_cutoffs(geometry, parameters):
+    cutoffs = (_ordered_cutoffs(geometry, parameters) if harmonic is None else
+               _fixed_harmonic_cutoffs(geometry, parameters, harmonic))
+    for kc, labels in cutoffs:
         rows = [candidate(label, kc) for label in labels]
         if not rows[0].propagating:
             if target is None:

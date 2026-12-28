@@ -4,7 +4,7 @@ Mesh analysis for a concentric coaxial analytical aperture.
 import numpy as np
 from .common import PortGeometry
 from ..rf_port_geometry import (extract_port_aperture, port_perimeter_loops,
-                                port_circle, port_angular_axes)
+                                port_circle, port_angular_axes, extract_axial_port_interval)
 
 
 def analyze_portgeometry(port, mesh, *, selection=None):
@@ -23,3 +23,16 @@ def analyze_portgeometry(port, mesh, *, selection=None):
     ax1, ax2 = port_angular_axes(aperture, center)
     return PortGeometry(kind='coax', ctr=center, ax1=ax1, ax2=ax2,
                         norm=aperture.norm, a=a, b=b)
+
+
+def analyze_portgeometry_2da(port, mesh, *, selection=None):
+    """
+    Return radii and outward frame for a horizontal, connected coaxial edge.
+
+    All ranks participate when the mesh is distributed.
+    """
+    selection = port._sel_index if selection is None else selection
+    a, b, z, normal, _ = extract_axial_port_interval(mesh, selection)
+    if a <= 0:
+        raise ValueError('An axial coaxial aperture requires 0 < inner radius < outer radius.')
+    return PortGeometry(kind='coax', ctr=(0., 0., z), norm=(0., 0., normal), a=a, b=b)

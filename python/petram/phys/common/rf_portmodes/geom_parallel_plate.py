@@ -142,3 +142,18 @@ def analyze_portgeometry(port, mesh, *, selection=None):
     Return plate period/gap and source-to-destination periodic direction.
     """
     return analyze_portsetup(port, mesh, selection=selection)[0]
+
+
+def analyze_portgeometry_2da(port, mesh, *, selection=None):
+    """
+    Return the cylindrical aperture from a vertical meridional edge.
+    """
+    from ..rf_port_geometry import extract_radial_port_interval
+
+    selection = port._sel_index if selection is None else selection
+    z_min, z_max, radius, outward, _ = extract_radial_port_interval(mesh, selection)
+    if radius <= 0.:
+        raise ValueError('A radial parallel-plate port requires a positive aperture radius.')
+    return PortGeometry(kind='radial_plate', ctr=(0., 0., (z_min+z_max)/2),
+                        ax1=(0., 1., 0.), ax2=(0., 0., 1.), norm=(outward, 0., 0.),
+                        a=radius, b=z_max-z_min)

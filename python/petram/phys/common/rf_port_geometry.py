@@ -303,6 +303,31 @@ def _port_face_records(mesh, indices, vertex_ids):
     return records
 
 
+def _meridional_edge_records(mesh, selection, normal_axis):
+    """
+    Sample selected meridional edges and identify their exterior side.
+    """
+    records = []
+    for index in range(mesh.GetNBE()):
+        if mesh.GetBdrAttribute(index) not in selection:
+            continue
+        face = mesh.GetBdrElementFaceIndex(index)
+        if mesh.GetFaceElements(face)[1] >= 0:
+            raise ValueError('Meridional ports require an exterior aperture.')
+        vertices = [mesh.GetVertexArray(v) for v in mesh.GetBdrElementVertices(index)]
+        endpoints = np.array(vertices)
+        transform = mesh.GetBdrElementTransformation(index)
+        rule = mfem.IntRules.Get(mfem.Geometry.SEGMENT, max(2, 2*transform.Order()+2))
+        samples = [np.array(transform.Transform(rule.IntPoint(j)), copy=True)
+                   for j in range(rule.GetNPoints())]
+        element, _ = mesh.GetBdrElementAdjacentElement(index)
+        center = mfem.Vector(2)
+        mesh.GetElementCenter(element, center)
+        outward = np.sign(endpoints[:, normal_axis].mean()-center[normal_axis])
+        records.append((endpoints, np.array(samples), outward))
+    return records
+
+
 def _port_edges(vertices):
     """
     Return topology-based unoriented edges of a boundary polygon.
@@ -541,3 +566,45 @@ def port_boundary_assignments(port, attributes):
             if not nodes:
                 nodes.append(remaining)
     return assignments
+
+
+def _extract_meridional_port_interval(mesh, selection, normal_axis, direction, coordinate):
+    """
+    Return the tangent interval and outward normal of a straight exterior edge.
+    """
+    selection = set(selection)
+    records = [record for part in _port_collect(
+        mesh, lambda: _meridional_edge_records(mesh, selection, normal_axis))
+               for record in part]
+    if not records:
+        raise ValueError(f'Select the {direction} aperture.')
+    tangent_axis = 1-normal_axis
+    points = np.vstack([part for edge, samples, _ in records for part in (edge, samples)])
+    a, b = points[:, tangent_axis].min(), points[:, tangent_axis].max()
+    position = points[:, normal_axis].mean()
+    tol = max((b-a)*1e-9, np.max(np.abs(points))*32*np.finfo(float).eps)
+    if np.ptp(points[:, normal_axis]) > tol:
+        raise ValueError(f'The {direction} aperture must lie at a constant {coordinate}.')
+    if b <= a:
+        raise ValueError(f'The {direction} aperture requires a nonzero interval.')
+    intervals = sorted(tuple(sorted(edge[:, tangent_axis])) for edge, _, _ in records)
+    if any(abs(left[1]-right[0]) > tol for left, right in zip(intervals, intervals[1:])):
+        raise ValueError(f'The {direction} aperture must be one connected interval.')
+    normals = {sign for _, _, sign in records}
+    if normals not in ({-1.}, {1.}):
+        raise ValueError(f'The {direction} aperture must have one outward direction.')
+    return a, b, position, normals.pop(), tol
+
+
+def extract_axial_port_interval(mesh, selection):
+    """
+    Return radial endpoints, z, outward axial sign, and geometric tolerance.
+    """
+    return _extract_meridional_port_interval(mesh, selection, 1, 'axial', 'z')
+
+
+def extract_radial_port_interval(mesh, selection):
+    """
+    Return axial endpoints, r, outward radial sign, and geometric tolerance.
+    """
+    return _extract_meridional_port_interval(mesh, selection, 0, 'radial', 'r')
