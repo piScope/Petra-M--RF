@@ -309,13 +309,13 @@ class EM2Da(EMPhysModule):
 
         # Poynting Flux
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ephi)*Bz - conj(Ez)*Bphi)/mu0 if r != 0 else 0j',
+                        '0.5*(conj(Ephi)*Bz - conj(Ez)*Bphi)/mu0 if r != 0 else 0j',
                         ['B', 'E'], 0)
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ez)*Br - conj(Er)*Bz)/mu0 if r != 0 else 0j',
+                        '0.5*(conj(Ez)*Br - conj(Er)*Bz)/mu0 if r != 0 else 0j',
                         ['B', 'E'], 'phi')
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Er)*Bphi - conj(Ephi)*Br)/mu0',
+                        '0.5*(conj(Er)*Bphi - conj(Ephi)*Br)/mu0',
                         ['B', 'E'], 1)
 
         # collect all definition from children

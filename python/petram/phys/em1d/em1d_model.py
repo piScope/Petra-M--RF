@@ -304,13 +304,13 @@ class EM1D(EMPhysModule):
 
         # Poynting Flux
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ey)*Bz - conj(Ez)*By)/mu0',
+                        '0.5*(conj(Ey)*Bz - conj(Ez)*By)/mu0',
                         ['B', 'E'], 0)
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ez)*Bx - conj(Ex)*Bz)/mu0',
+                        '0.5*(conj(Ez)*Bx - conj(Ex)*Bz)/mu0',
                         ['B', 'E'], 'y')
         addc_expression(v, 'Poy', suffix, ind_vars,
-                        '(conj(Ex)*By - conj(Ey)*Bx)/mu0',
+                        '0.5*(conj(Ex)*By - conj(Ey)*Bx)/mu0',
                         ['B', 'E'], 'z')
 
         return v
