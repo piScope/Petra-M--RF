@@ -49,29 +49,26 @@ def yv(order, argument):
     return _yv(float(order), argument, 0)
 
 
-def scalar_profile(m, kc, jweight, yweight, frame):
+def scalar_profile(m, kc, jweight, yweight):
     """
-    Generate (psi, grad psi) for a signed exp(i*m*theta) cylindrical mode.
+    Generate (psi, dpsi/du, dpsi/dv) in local aperture coordinates.
 
     The radial function is jweight*J_abs(m) + yweight*Y_abs(m). Circular
-    profiles have yweight zero and exact Cartesian limits at the axis.
+    profiles have yweight zero and exact local limits at the axis.
     """
-    origin, axis1, axis2, normal = frame
     order = abs(m)
 
     @njit
-    def profile(x):
-        displacement = x-origin
-        u, v = np.dot(displacement, axis1), np.dot(displacement, axis2)
+    def profile(u, v):
         radius = np.sqrt(u*u+v*v)
         if radius == 0:
             if yweight != 0:
                 raise ValueError("Coaxial modes are undefined on the axis")
             psi = complex(jweight if order == 0 else 0.)
-            gradient = np.zeros(3, dtype=np.complex128)
             if order == 1:
-                gradient = jweight*kc/2*(axis1+1j*m*axis2)
-            return psi, gradient
+                slope = jweight*kc/2
+                return psi, slope+0j, 1j*m*slope
+            return psi, 0j, 0j
         argument = kc*radius
         radial = jweight*jv(order, argument)
         if order == 0:
@@ -85,10 +82,10 @@ def scalar_profile(m, kc, jweight, yweight, frame):
             else:
                 derivative += yweight*(yv(order-1, argument)-yv(order+1, argument))/2
         angular = np.exp(1j*m*np.arctan2(v, u))
-        radial_direction = (u*axis1+v*axis2)/radius
-        angular_direction = (-v*axis1+u*axis2)/radius
-        gradient = angular*(kc*derivative*radial_direction
-                            + 1j*m*radial/radius*angular_direction)
-        return radial*angular, gradient
+        dr = kc*derivative*angular
+        dtheta = 1j*m*radial*angular/radius
+        du = (u*dr - v*dtheta)/radius
+        dv = (v*dr + u*dtheta)/radius
+        return radial*angular, du, dv
 
     return profile

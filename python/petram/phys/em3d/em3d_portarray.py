@@ -20,10 +20,14 @@
     2020 7/20  generated from portarray
 '''
 from petram.phys.common.em_base import incident_amplitude_from_power
-from petram.phys.common.rf_portmode import analytical_port_coefficients
-from petram.phys.common.rf_portmodes.common import (
-    PortMode, PortParameters, analyze_portgeometry, generate_portprofile)
+
+from petram.phys.common.rf_portmode import (analytical_port_coefficients_3d, 
+                                            generate_portprofile_3d)
+from petram.phys.common.rf_portmodes.common import (PortMode, 
+                                                    PortParameters, 
+                                                    analyze_portgeometry)
 from petram.phys.common.rf_portmodes.geom_parallel_plate import analyze_portsetup
+
 from petram.phys.em3d.em3d_base import EM3D_Bdry
 from petram.phys.vtable import VtableElement, Vtable
 from mfem.common.chypre import (LF2PyVec,
@@ -205,8 +209,8 @@ class EM3D_PortArray(EM3D_Bdry):
                 geometry = analyze_portgeometry(self, mesh, choice=choice, selection=[attr])
             parameters = PortParameters(omega=omega, epsilonr=epsilonr, mur=mur,
                                         floquet_phase=phase)
-            profile = generate_portprofile(geometry, channel, parameters)
-            coefficients.append(analytical_port_coefficients(profile, cnorm))
+            profile = generate_portprofile_3d(geometry, channel, parameters)
+            coefficients.append(analytical_port_coefficients_3d(profile, cnorm))
         self._port_coefficients = coefficients
 
     def has_lf_contribution(self, kfes):

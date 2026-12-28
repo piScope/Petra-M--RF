@@ -1,6 +1,7 @@
 """
 GUI controls shared by RF port boundaries.
 """
+import numpy as np
 import wx
 
 from ifigure.utils.edit_list import EditListPanel, Panel
@@ -63,7 +64,10 @@ class PortModeDialog(DialogWithWindowList):
 
     Candidates and an optional candidate_provider(count) are supplied by port
     setup. Geometry analysis, candidate enumeration, and plotting are not
-    performed by this dialog. GetValue returns accepted settings as plain data.
+    performed by this dialog. An optional mode_restriction(mode) returns a
+    reason the mode cannot be retained or driven, or None if it is eligible.
+    With allow_pending, candidates may be selected before propagation data
+    are available. GetValue returns accepted settings as plain data.
     """
 
     RETAIN, MODE, STATE, BETA_REAL, BETA_IMAG, WAVELENGTH, DECAY, POWER, PHASE, REAL_POWER = range(10)
@@ -73,7 +77,8 @@ class PortModeDialog(DialogWithWindowList):
                ('Power', 105), ('Phase\n[deg]', 95), ('Real forward\n[W]', 95))
 
     def __init__(self, parent, candidates, settings, title='Multimode port settings',
-                 candidate_provider=None, diagnostic=None, forward_power=None):
+                 candidate_provider=None, diagnostic=None, forward_power=None,
+                 *, mode_restriction=None, allow_pending=False):
         import wx.grid as gridlib
         super().__init__(parent, title=title, size=(1100, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -82,6 +87,8 @@ class PortModeDialog(DialogWithWindowList):
         self.candidate_provider = candidate_provider
         self.diagnostic = diagnostic
         self.forward_power = forward_power
+        self.mode_restriction = mode_restriction
+        self.allow_pending = allow_pending
         self._requested_count = settings['candidate_count']
         retained = settings['retained'].split()
         self._edits = {}
@@ -130,6 +137,18 @@ class PortModeDialog(DialogWithWindowList):
         self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
         self.CentreOnParent()
 
+    def _restriction(self, mode):
+        if mode.at_cutoff:
+            return 'exact cutoff is unsupported.'
+        if self.mode_restriction is not None:
+            reason = self.mode_restriction(mode)
+            if reason is not None:
+                return reason
+        if (mode.beta is None and self.candidate_provider is not None
+                and not self.allow_pending):
+            return 'mode is unavailable for this aperture.'
+        return None
+
     def _fill_grid(self):
         """
         Display supplied propagation data and the current staged edits.
@@ -145,11 +164,11 @@ class PortModeDialog(DialogWithWindowList):
         for row, mode in enumerate(self.candidates):
             edit = self._edits.setdefault(mode.label,
                                            {'retain': False, 'power': '0', 'phase': '0'})
-            unavailable = mode.beta is None and self.candidate_provider is not None
-            if unavailable:
-                state = 'Unavailable'
-            elif mode.at_cutoff:
+            restriction = self._restriction(mode)
+            if mode.at_cutoff:
                 state = 'Cutoff'
+            elif restriction is not None:
+                state = 'Unavailable'
             elif mode.propagating is None:
                 state = '--'
             else:
@@ -161,7 +180,7 @@ class PortModeDialog(DialogWithWindowList):
                       edit['power'], edit['phase'], self._real_power(mode, edit['power'])]
             for column, value in enumerate(values):
                 self.grid.SetCellValue(row, column, value)
-                if mode.at_cutoff or unavailable:
+                if restriction is not None:
                     editable = ((column == self.RETAIN and edit['retain'])
                                 or (column == self.POWER and not is_zero_power(edit['power'])))
                 else:
@@ -233,10 +252,9 @@ class PortModeDialog(DialogWithWindowList):
         for mode in self.candidates:
             edit = self._edits[mode.label]
             if edit['retain'] or not is_zero_power(edit['power']):
-                if mode.at_cutoff:
-                    raise ValueError(f'{mode.label}: exact cutoff is unsupported.')
-                if mode.beta is None and self.candidate_provider is not None:
-                    raise ValueError(f'{mode.label}: mode is unavailable for this aperture.')
+                restriction = self._restriction(mode)
+                if restriction is not None:
+                    raise ValueError(f'{mode.label}: {restriction}')
             if not edit['retain']:
                 if not is_zero_power(edit['power']):
                     raise ValueError(f'{mode.label}: select Retain or set power to 0.')
@@ -294,7 +312,8 @@ class PortModeDialog(DialogWithWindowList):
         for mode in self.candidates:
             if selection == 'clear':
                 self._edits[mode.label]['retain'] = False
-            elif (mode.beta is not None and not mode.at_cutoff
+            elif ((mode.beta is not None or self.allow_pending)
+                  and self._restriction(mode) is None
                   and (selection == 'all' or mode.propagating)):
                 self._edits[mode.label]['retain'] = True
         self._fill_grid()
@@ -326,3 +345,73 @@ class PortModeDialog(DialogWithWindowList):
         self._displayed_count = self.count.GetValue()
         self._fill_grid()
         return True
+
+
+def open_incident_viewer():
+    """
+    Open a WaveViewer owned by the piScope application window.
+    """
+    from ifigure._private.interactive_wxapp import get_topwindow, newbook
+    from ifigure.widgets.wave_viewer import WaveViewer
+
+    book = newbook(basename='port_preview')
+    return get_topwindow().open_book_in_newviewer(WaveViewer, book, kwargs={'sign': -1})
+
+
+def plot_incident_fields(port_idx, fields, *, components, main_viewer=None,
+                         viewer=None, individual=False,
+                         symmetric_limits=False, power_unit='W'):
+    """
+    Show the coherent incident E phasor in a WaveViewer.
+
+    Run in the piScope application to copy the wire and view from its main
+    model viewer. The optional individual views include each mode's real forward
+    power. The source viewer's plot objects are read without changing them.
+    """
+    vertices, triangles, modes = fields
+    wires = []
+    if main_viewer is not None:
+        from petram.utils import setup_figure
+
+        for name, obj in main_viewer.get_axes().get_children():
+            if name.startswith('edge') and not name.endswith('meshed'):
+                wires.append((obj.getp('v').copy(), obj.getvar('idxset').copy()))
+
+    if viewer is None:
+        viewer = open_incident_viewer()
+
+    patterns = [('Total incident E', np.sum([field for _, field, _ in modes], axis=0))]
+    if individual:
+        patterns.extend((f'{label} incident E ({power:.6g} {power_unit} forward)', field)
+                        for label, field, power in modes)
+
+    count = len(components)
+    viewer.nsec(len(patterns), count, sort='row')
+    if count == 2:
+        component_labels = f'Left: {components[0]}  ·  Right: {components[1]}'
+    else:
+        component_labels = '  ·  '.join(components)
+    quantity = 'incident electric field' if individual else 'total incident electric field'
+    heading = f'Port {port_idx} {quantity} [V/m]  |  {component_labels}'
+    if individual:
+        row_labels = [f'Row {row}: {label}' for row, (label, _) in enumerate(patterns, 1)]
+        heading = '\n'.join([heading, *row_labels])
+    for row, (_, field) in enumerate(patterns):
+        limit = np.max(np.abs(field)) if symmetric_limits else 0.
+        for axis in range(count):
+            viewer.isec(count*row+axis)
+            viewer.solid(vertices, triangles, cz=True, cdata=field[:, axis],
+                         shade='linear', hold=False)
+            if wires:
+                # Use the ordinary solid entry point for static wire objects.
+                from ifigure.widgets.book_viewer import BookViewer
+                for xyz, edges in wires:
+                    BookViewer.solid(viewer, xyz, edges, facecolor='k', edgecolor='k',
+                                     draw_last=True, hold=True)
+            if limit > 0:
+                viewer.clim(-limit, limit)
+            viewer.cbar()
+            if main_viewer is not None:
+                setup_figure(viewer, main_viewer, view_only=True)
+    viewer.suptitle(heading)
+    return viewer

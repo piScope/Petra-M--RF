@@ -1,6 +1,20 @@
+'''
+
+   3D port boundary condition
+
+'''
 from dataclasses import replace
 
 from petram.phys.common.em_base import incident_amplitude_from_power
+from petram.phys.common.rf_portmode import (analytical_port_coefficients_3d,
+                                            generate_portprofile_3d)
+from petram.phys.common.rf_portmodes.mode_catalog import (PortModeCandidate,
+                                                          analyze_mode_candidates,
+                                                          analyze_portmodes,
+                                                          enumerate_mode_candidates,
+                                                          is_zero_power,
+                                                          parse_mode_label)
+
 from petram.phys.em3d.em3d_compatibility import migrate_port_0
 from petram.phys.vtable import VtableElement, Vtable
 
@@ -8,13 +22,6 @@ from petram.phys.em3d.em3d_base import EM3D_Bdry, EM3D_Domain
 from petram.phys.phys_model import Phys
 from petram.model import Bdry
 from petram.mfem_config import use_parallel
-'''
-
-   3D port boundary condition
-
-
-    2016 5/20  first version only TE modes
-'''
 
 import numpy as np
 
@@ -207,8 +214,6 @@ class EM3D_Port(EM3D_Bdry):
         """
         Format summaries from mode identities rather than dialog row numbers.
         """
-        from petram.phys.common.rf_portmodes.mode_catalog import is_zero_power
-
         settings = self._mode_settings_for(choice)
         retained = settings['retained'].split()
         excitation = settings['excitation']
@@ -227,8 +232,6 @@ class EM3D_Port(EM3D_Bdry):
         return f'{power*candidate.forward_fraction:.6g}' if np.isfinite(power) else '--'
 
     def _panel_forward_power(self, choice, widget):
-        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
-
         if self._port_mode != choice or self._global_ns is None:
             return '--'
         owner = widget.GetTopLevelParent().GetParent()
@@ -256,10 +259,6 @@ class EM3D_Port(EM3D_Bdry):
         import wx
         from ifigure.utils.edit_list import SelectableELP
         from petram.phys.common.rf_port_gui import PortModeDialog
-        from petram.phys.common.rf_portmodes.mode_catalog import (
-            PortModeCandidate, analyze_mode_candidates, analyze_portmodes,
-            enumerate_mode_candidates,
-        )
 
         button = event.GetEventObject()
         selector = button.GetParent()
@@ -318,9 +317,9 @@ class EM3D_Port(EM3D_Bdry):
         Preview the incident field in a WaveViewer owned by piScope.
         """
         import wx
-        from petram.phys.em3d.em3d_port_preview import (open_incident_viewer, 
-                                                        plot_incident_fields,
-                                                        sample_incident_fields)
+        from petram.phys.common.rf_port_gui import (open_incident_viewer,
+                                                    plot_incident_fields)
+        from petram.phys.em3d.em3d_port_preview import sample_incident_fields
 
         editor = event.GetEventObject().GetTopLevelParent()
         main_viewer = editor.GetParent()
@@ -336,9 +335,12 @@ class EM3D_Port(EM3D_Bdry):
             
             fields = sample_incident_fields(self, mesh, refinement) 
 
+            cylindrical = self._port_mode.startswith(('Coax(', 'Circular('))
+            components = ('Er', 'Eθ') if cylindrical else ('Eu', 'Ev')
             viewer = open_incident_viewer()
-            plot_incident_fields(self, fields, 
-                                 main_viewer=main_viewer, viewer=viewer)
+            plot_incident_fields(self.port_idx, fields, components=components,
+                                 main_viewer=main_viewer, viewer=viewer,
+                                 symmetric_limits=cylindrical)
             
         except (ValueError, NameError, TypeError, SyntaxError) as error:
             if viewer is not None:
@@ -496,36 +498,32 @@ class EM3D_Port(EM3D_Bdry):
             if phase is not None:
                 self.inc_phase_txt = str(phase)
 
-    def _mode_profile(self, geometry, parameters, label):
+    def build_mode_profile(self, geometry, parameters, label):
         """
         Build the field basis for a channel in the configured port convention.
         """
-        from petram.phys.common.rf_portmodes.common import generate_portprofile
-        from petram.phys.common.rf_portmodes.mode_catalog import parse_mode_label
-
         mode = parse_mode_label(label)
         if self.swap_azimuthal and geometry.kind in ('circular', 'coax') and mode.m:
             mode = replace(mode, m=-mode.m)
         if self.swap_polarity:
             parameters = replace(parameters, polarity=-1)
-        return generate_portprofile(geometry, mode, parameters)
+        return generate_portprofile_3d(geometry, mode, parameters)
 
     def preprocess_params(self, engine):
         if self.modemn not in self.mode_choices:
             raise ValueError(f'{self.fullpath()}: select an analytical EM3D port mode. '
                              f'The saved modemn setting is {self.modemn!r}.')
 
-        from petram.phys.common.rf_portmode import analytical_port_coefficients
-        from petram.phys.common.rf_portmodes.mode_catalog import analyze_portmodes
-
         mesh = engine.get_emesh(mm=self)
         labels = self._retained_labels()
         geometry, parameters, candidates = analyze_portmodes(self, mesh, labels=labels)
         cnorm = self.get_root_phys().get_coeff_norm()
+
         self._port_coefficients = [
-            analytical_port_coefficients(
-                self._mode_profile(geometry, parameters, label), cnorm)
+            analytical_port_coefficients_3d(
+                self.build_mode_profile(geometry, parameters, label), cnorm)
             for label in labels]
+        
         self._propagating_modes = tuple(candidate.propagating for candidate in candidates)
         self._projection_rows = None
 

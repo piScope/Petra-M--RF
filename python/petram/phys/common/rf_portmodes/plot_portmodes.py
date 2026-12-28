@@ -3,7 +3,7 @@ Plotting utilities for RF port modes.
 """
 import numpy as np
 
-from .common import generate_portprofile
+from ..rf_portmode import generate_portprofile_3d
 
 
 def mode_grid(prof, u_limits, v_limits, base_shape=(33, 33)):
@@ -18,6 +18,13 @@ def mode_grid(prof, u_limits, v_limits, base_shape=(33, 33)):
     order = max(1., float(np.linalg.norm(prof.indices)))
     nu, nv = (1+2*int(np.ceil((size-1)*order/2)) for size in base_shape)
     return np.linspace(*u_limits, nu), np.linspace(*v_limits, nv)
+
+
+def sample_field(evaluator, points):
+    """
+    Evaluate a scalar or vector field at each supplied point in order.
+    """
+    return np.array([evaluator(point) for point in points])
 
 
 def sample_portmode(prof, u, v, field='E', mask=None):
@@ -37,10 +44,10 @@ def sample_portmode(prof, u, v, field='E', mask=None):
               + vv[..., None]*prof.geometry.ax2)
     evaluator = prof.electric if field == 'E' else prof.magnetic
     if mask is None:
-        values = np.array([evaluator(x) for x in points.reshape(-1, 3)])
+        values = sample_field(evaluator, points.reshape(-1, 3))
         return points, values.reshape(points.shape)
     values = np.full(points.shape, np.nan+0j)
-    values[mask] = np.array([evaluator(x) for x in points[mask]]).reshape(-1, 3)
+    values[mask] = sample_field(evaluator, points[mask]).reshape(-1, 3)
     return points, values
 
 
@@ -161,7 +168,7 @@ def plot_mode(geometry, mode, parameters, viewer=None, base_shape=(33, 33),
     circular/coaxial modes, u/v otherwise). Base_shape controls grid density
     before mode-order scaling.
     """
-    prof = generate_portprofile(geometry, mode, parameters)
+    prof = generate_portprofile_3d(geometry, mode, parameters)
     if viewer is None:
         from ifigure.interactive import figure, waveviewer
 

@@ -11,3 +11,6 @@ dist
 petram/trash
 test
 Makefile
+
+.context
+.github/copilot-instructions.md

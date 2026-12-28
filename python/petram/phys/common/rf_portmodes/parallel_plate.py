@@ -4,27 +4,66 @@ PEC parallel-plate modes with a translated, constant-phase periodic pair.
 import numpy as np
 from numba import njit
 
-from .common import build_portprofile
+from .common import build_local_portprofile
+
+
+def _cutoff(family, p, gap, q):
+    """
+    Return the cutoff for an explicit Fourier wavenumber along the plates.
+    """
+    if family not in ('TEM', 'TE', 'TM'):
+        raise ValueError("Parallel-plate family must be TEM, TE, or TM")
+    if int(p) != p or p < 0 or (family == 'TM' and p == 0):
+        raise ValueError("Invalid parallel-plate order")
+    if gap <= 0:
+        raise ValueError("The plate gap must be positive")
+    kc = np.sqrt(q*q+(p*np.pi/gap)**2)
+    if family == 'TEM' and kc != 0:
+        raise ValueError("Uniform TEM requires zero plate/Fourier wave numbers")
+    if family == 'TE' and kc == 0:
+        raise ValueError("Zero transverse order is TEM, not TE")
+    return kc
+
+
+def _generate(geometry, mode, parameters, q, phase_origin, span, kc):
+    """
+    Build the plate profile for the requested phase reference and power measure.
+    """
+    gap, family, p = geometry.b, mode.family, mode.m
+    if family == 'TEM':
+        @njit
+        def profile(u, v):
+            return 0., 0., 1.
+
+        return build_local_portprofile(geometry, mode, parameters, 0., profile, span*gap)
+
+    kv = p*np.pi/gap
+    is_te = family == 'TE'
+
+    @njit
+    def profile(u, v):
+        v += gap/2
+        angular = np.exp(1j*q*(u+phase_origin))
+        value = np.cos(kv*v) if is_te else np.sin(kv*v)
+        derivative = -kv*np.sin(kv*v) if is_te else kv*np.cos(kv*v)
+        psi = angular*value
+        return psi, 1j*q*psi, angular*derivative
+
+    scalar_integral = span*gap*(1. if p == 0 else .5)
+    return build_local_portprofile(geometry, mode, parameters, kc, profile,
+                                   kc**2*scalar_integral)
 
 
 def cutoff_wavenumber(family, p, l, period, gap, floquet_phase):
     """
     Return the plate/Fourier cutoff without compiling or normalizing fields.
     """
-    if family not in ('TEM', 'TE', 'TM'):
-        raise ValueError("Parallel-plate family must be TEM, TE, or TM")
-    if int(p) != p or int(l) != l or p < 0 or (family == 'TM' and p == 0):
-        raise ValueError("Invalid parallel-plate mode indices")
-    if period <= 0 or gap <= 0:
-        raise ValueError("Period and plate gap must be positive")
-    p, l = int(p), int(l)
-    q, kv = (floquet_phase+2*np.pi*l)/period, p*np.pi/gap
-    kc2 = q*q+kv*kv
-    if family == 'TEM' and kc2 != 0:
-        raise ValueError("Uniform TEM requires zero plate/Fourier wave numbers")
-    if family == 'TE' and kc2 == 0:
-        raise ValueError("Zero transverse order is TEM, not TE")
-    return np.sqrt(kc2)
+    if period <= 0:
+        raise ValueError("The periodic cell length must be positive")
+    if int(l) != l:
+        raise ValueError("The Fourier order must be an integer")
+    q = (floquet_phase+2*np.pi*l)/period
+    return _cutoff(family, p, gap, q)
 
 
 def generate_portprofile(geometry, mode, parameters):
@@ -40,36 +79,17 @@ def generate_portprofile(geometry, mode, parameters):
     Power normalization integrates one period times the plate gap.
     """
 
-    family, p, l = mode.family, mode.m, mode.n
     period, gap = geometry.a, geometry.b
-    floquet_phase = parameters.floquet_phase
-    frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
-    kc = cutoff_wavenumber(family, p, l, period, gap, floquet_phase)
-    p, l = int(p), int(l)
-    q, kv = (floquet_phase+2*np.pi*l)/period, p*np.pi/gap
-    kc2 = kc**2
-    origin, axis1, axis2, normal = frame
-    if family == 'TEM':
-        @njit
-        def profile(x):
-            return 0., axis2.copy()
+    kc = cutoff_wavenumber(mode.family, mode.m, mode.n, period, gap, parameters.floquet_phase)
+    q = (parameters.floquet_phase+2*np.pi*mode.n)/period
+    return _generate(geometry, mode, parameters, q, period/2, period, kc)
 
-        return build_portprofile(geometry, mode, parameters, 0., profile,
-                                 period*gap)
 
-    is_te = family == 'TE'
-
-    @njit
-    def profile(x):
-        displacement = x-origin
-        u = np.dot(displacement, axis1)+period/2
-        v = np.dot(displacement, axis2)+gap/2
-        angular = np.exp(1j*q*u)
-        value = np.cos(kv*v) if is_te else np.sin(kv*v)
-        derivative = -kv*np.sin(kv*v) if is_te else kv*np.cos(kv*v)
-        gradient = angular*(1j*q*value*axis1+derivative*axis2)
-        return angular*value, gradient
-
-    scalar_integral = period*gap*(1. if p == 0 else .5)
-    return build_portprofile(geometry, mode, parameters, kc,
-                             profile, kc2*scalar_integral)
+def generate_portprofile_2d(geometry, mode, parameters, kz):
+    """
+    Generate a plate mode at fixed kz with power per unit length in z.
+    """
+    if mode.n != 0:
+        raise ValueError("Use Fourier order zero with a prescribed EM2D kz")
+    kc = _cutoff(mode.family, mode.m, geometry.b, kz)
+    return _generate(geometry, mode, parameters, kz, 0., 1., kc)

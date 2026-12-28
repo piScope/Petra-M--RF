@@ -4,7 +4,7 @@ Rectangular PEC waveguide TE/TM generators with physical complex E/H.
 import numpy as np
 from numba import njit
 
-from .common import build_portprofile
+from .common import build_local_portprofile
 
 
 def cutoff_wavenumber(family, m, n, a, b):
@@ -38,10 +38,8 @@ def generate_portprofile(geometry, mode, parameters):
 
     family, m, n = mode.family, mode.m, mode.n
     a, b = geometry.a, geometry.b
-    frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
     kc = cutoff_wavenumber(family, m, n, a, b)
     m, n = int(m), int(n)
-    origin, axis1, axis2, normal = frame
 
     ku, kv = m*np.pi/a, n*np.pi/b
     kc2 = kc**2
@@ -52,10 +50,9 @@ def generate_portprofile(geometry, mode, parameters):
         scalar_integral = a*b/4
 
     @njit
-    def profile(x):
-        displacement = x-origin
-        u = np.dot(displacement, axis1)+a/2
-        v = np.dot(displacement, axis2)+b/2
+    def profile(u, v):
+        u += a/2
+        v += b/2
         if is_te:
             psi = np.cos(ku*u)*np.cos(kv*v)
             du = -ku*np.sin(ku*u)*np.cos(kv*v)
@@ -64,8 +61,7 @@ def generate_portprofile(geometry, mode, parameters):
             psi = np.sin(ku*u)*np.sin(kv*v)
             du = ku*np.cos(ku*u)*np.sin(kv*v)
             dv = kv*np.sin(ku*u)*np.cos(kv*v)
-        gradient = du*axis1 + dv*axis2
-        return psi, gradient
+        return psi, du, dv
 
-    return build_portprofile(geometry, mode, parameters, kc, profile,
+    return build_local_portprofile(geometry, mode, parameters, kc, profile,
                              kc2*scalar_integral)

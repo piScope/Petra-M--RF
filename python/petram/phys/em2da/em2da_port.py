@@ -59,7 +59,13 @@ data = (('inc_amp', VtableElement('inc_amp', type='complex',
         ('mur', VtableElement('mur', type='complex',
                               guilabel='mur',
                               default=1.0,
-                              tip="relative permeability")),)
+                              tip="relative permeability")),
+        ('sigma', VtableElement('sigma', type='complex',
+                                guilabel='Conductivity [S/m]',
+                                default=0.0,
+                                tip='Conductivity of the analytical port medium')),
+        ('t_mode', VtableElement('t_mode', type='int', guilabel='m', default=0,
+                                 tip='Signed azimuthal harmonic of the adjoining material domains')),)
 
 '''
    E_(name)_rz  :
@@ -214,6 +220,9 @@ def bdry_constraints():
 class EM2Da_Port(EM2Da_Bdry):
     extra_diagnostic_print = True
     vt = Vtable(data)
+    mode_choices = ('Sinusoidal TE', 'Circular(MM)', 'Coax(MM)', 'Parallel-plate(MM)')
+    legacy_parameters = ('inc_amp', 'inc_phase', 'epsilonr', 'mur')
+    panel_parameters = ('epsilonr', 'mur', 't_mode')
 
     def __init__(self, mode='TE', mn='0,1', inc_amp='1',
                  inc_phase='0', port_idx=1):
@@ -228,6 +237,8 @@ class EM2Da_Port(EM2Da_Bdry):
         super(EM2Da_Port, self).attribute_set(v)
         v['port_idx'] = 1
         v['mode'] = 'TE'
+        v['modemn'] = None
+        v['mode_settings'] = {}
         v['mn'] = [1, 0]
         v['epsilonr'] = 1.0
         v['mur'] = 1.0
@@ -238,22 +249,146 @@ class EM2Da_Port(EM2Da_Bdry):
         return v
 
     def panel1_param(self):
-        return ([["port id", str(self.port_idx), 0, {}],
-                 ["mode (n=0 only)", self.mode, 4, {"readonly": True,
-                                                    "choices": ["TE", ]}],
-                 ["m/n", ','.join(str(x) for x in self.mn), 0, {}], ] +
-                self.vt.panel_param(self))
+        import wx
+        from functools import partial
+
+        legacy = [['Plate order', '', 0, {}]]
+        legacy += self.vt.panel_param(self, keys=['inc_amp', 'inc_phase'])
+        settings = [{'text': 'Mode', 'choices': list(self.mode_choices)},
+                    {'elp': legacy, 'tip': ['Order 1 gives a half-cosine field centered on the aperture. '
+                                            'Use a vertical edge with PEC at both ends and m=0.',
+                                            None, None]}]
+        for choice in self.mode_choices[1:]:
+            rows = [[label, '--', 0, {'style': wx.TE_READONLY | wx.BORDER_NONE}]
+                    for label in ('Retained modes', 'Excitation modes', 'Powers', 'Phases [deg]')]
+            rows += self.vt.panel_param(self, keys=['sigma'])
+            rows.append([None, None, 141, {'label': 'Select modes...', 'noexpand': True,
+                                          'func': partial(self.on_select_modes, choice)}])
+            settings.append({'elp': rows})
+        return ([['port id', str(self.port_idx), 0, {}], [None, None, 34, settings]]
+                + self.vt.panel_param(self, keys=self.panel_parameters))
+
+    def _mode_settings_for(self, choice):
+        return self.mode_settings.get(choice, {'retained': '', 'excitation': {},
+                                               'candidate_count': 6})
+
+    def _multimode_panel_value(self, choice):
+        from petram.phys.common.rf_portmodes.mode_catalog import is_zero_power
+
+        settings = self._mode_settings_for(choice)
+        retained = settings['retained'].split()
+        excitation = settings['excitation']
+        driven = [label for label in retained if not is_zero_power(excitation[label]['power'])]
+        return [' '.join(retained) or '--', ' '.join(driven) or '--',
+                '; '.join(excitation[label]['power'] for label in driven) or '--',
+                '; '.join(excitation[label]['phase'] for label in driven) or '--',
+                *self.vt.get_panel_value(self, keys=['sigma']), None]
 
     def get_panel1_value(self):
-        return ([str(self.port_idx),
-                 self.mode, ','.join(str(x) for x in self.mn)] +
-                self.vt.get_panel_value(self))
+        legacy = [str(self.mn[0])]
+        legacy += self.vt.get_panel_value(self, keys=['inc_amp', 'inc_phase'])
+        modes = [self.modemn or self.mode_choices[0], legacy]
+        modes.extend(self._multimode_panel_value(choice) for choice in self.mode_choices[1:])
+        return [str(self.port_idx), modes] + self.vt.get_panel_value(self, keys=self.panel_parameters)
 
     def import_panel1_value(self, v):
-        self.port_idx = v[0]
-        self.mode = v[1]
-        self.mn = [int(x) for x in v[2].split(',')]
-        self.vt.import_panel_value(self, v[3:])
+        self.port_idx, modes = v[:2]
+        choice, legacy = modes[:2]
+        self.modemn = None if choice == self.mode_choices[0] else choice
+        if self.modemn is None:
+            self.mn = [int(legacy[0]), *self.mn[1:]]
+            self.vt.import_panel_value(self, legacy[1:], keys=['inc_amp', 'inc_phase'])
+        else:
+            branch = modes[1 + self.mode_choices.index(choice)]
+            self.vt.import_panel_value(self, branch[-2:-1], keys=['sigma'])
+        self.vt.import_panel_value(self, v[2:], keys=self.panel_parameters)
+
+    def _mode(self):
+        mode = self.eval_phys_expr(self.t_mode_txt, 't_mode', chk_float=True)[0]
+        if not np.isfinite(mode) or int(mode) != mode:
+            raise ValueError('The port harmonic m must be an integer.')
+        return int(mode)
+
+    def _aperture_harmonic(self, engine, mesh):
+        from petram.phys.common.rf_port_geometry import port_boundary_selection
+
+        selection = port_boundary_selection(self, mesh.bdr_attributes.ToList())
+        if not selection:
+            raise ValueError('Select the port boundary to determine its harmonic.')
+        phys = self.get_root_phys()
+        engine.assign_sel_index(phys)
+        attributes = {mesh.GetAttribute(mesh.GetBdrElementAdjacentElement(i)[0])
+                      for i in range(mesh.GetNBE()) if mesh.GetBdrAttribute(i) in selection}
+        harmonics = set()
+        for attr in sorted(attributes):
+            domain = engine.find_domain_by_index(phys, attr, check_enabled=True)
+            if domain is None:
+                raise ValueError(f'No EM2Da material is assigned to adjacent domain {attr}.')
+            mode = domain.eval_phys_expr(domain.t_mode_txt, 't_mode', chk_float=True)[0]
+            if not np.isfinite(mode) or int(mode) != mode:
+                raise ValueError(f'Adjacent domain {attr} must have an integer harmonic m.')
+            harmonics.add(int(mode))
+        if len(harmonics) != 1:
+            raise ValueError('The port aperture must adjoin domains with one common harmonic m.')
+        return harmonics.pop()
+
+    def on_select_modes(self, choice, event):
+        import wx
+        from ifigure.utils.edit_list import SelectableELP
+        from petram.phys.common.rf_port_gui import PortModeDialog
+        from petram.phys.common.rf_portmodes.mode_catalog import PortModeCandidate, parse_mode_label
+
+        button = event.GetEventObject()
+        parent = button.GetTopLevelParent()
+        engine = getattr(parent.GetParent(), 'engine', None)
+        try:
+            harmonic = self._mode()
+            mesh = None if engine is None else engine.get_mesh(mm=self)
+            if mesh is not None:
+                domain_harmonic = self._aperture_harmonic(engine, mesh)
+                if harmonic != domain_harmonic:
+                    raise ValueError(f'The port uses m={harmonic}, but the adjoining '
+                                     f'material domains use m={domain_harmonic}.')
+        except (ValueError, NameError, TypeError, SyntaxError) as error:
+            wx.MessageBox(str(error), 'Select port modes', wx.OK | wx.ICON_ERROR, parent=parent)
+            return
+
+        def candidates(count):
+            labels = ['TEM'] if choice == 'Coax(MM)' and harmonic == 0 else []
+            for order in range(1, (count+1)//2+1):
+                labels.extend(f'{family}({harmonic},{order})' for family in ('TE', 'TM'))
+            return [PortModeCandidate(label) for label in labels[:count]]
+
+        def restriction(candidate):
+            mode = parse_mode_label(candidate.label)
+            if mode.family == 'TEM':
+                if choice != 'Coax(MM)' or harmonic != 0:
+                    return 'TEM requires a coaxial aperture with m=0.'
+            elif mode.m != harmonic:
+                return f'the aperture uses m={harmonic}.'
+            return None
+
+        settings = self._mode_settings_for(choice)
+        modes = candidates(settings['candidate_count'])
+        labels = {mode.label for mode in modes}
+        modes.extend(PortModeCandidate(label) for label in settings['retained'].split()
+                     if label not in labels)
+        dialog = PortModeDialog(parent, modes, settings, title=f'{choice} mode settings (m={harmonic})',
+                                candidate_provider=candidates, mode_restriction=restriction,
+                                allow_pending=True,
+                                diagnostic='Analytical propagation data are pending.')
+        try:
+            if dialog.ShowModal() == wx.ID_OK:
+                self.mode_settings[choice] = dialog.GetValue()
+                self.modemn = choice
+                selector = button.GetParent()
+                while not isinstance(selector, SelectableELP):
+                    selector = selector.GetParent()
+                branch = selector.elps[self.mode_choices.index(choice)]
+                branch.SetValue(self._multimode_panel_value(choice))
+                branch.send_event(button, event)
+        finally:
+            dialog.Destroy()
 
     def panel4_param(self):
         ll = super(EM2Da_Port, self).panel4_param()
@@ -273,6 +408,8 @@ class EM2Da_Port(EM2Da_Bdry):
         return value
 
     def verify_setting(self):
+        if self.modemn is not None:
+            return False, 'Analytical EM2Da port assembly is pending', self.modemn
         if self.isTimeDependent_RHS:
             flag = True
         else:
@@ -295,6 +432,10 @@ class EM2Da_Port(EM2Da_Bdry):
             raise ValueError("Cannot evaluate amplitude/phase to float number")
 
     def preprocess_params(self, engine):
+        if self.modemn is not None:
+            raise ValueError(f'{self.modemn}: analytical EM2Da port assembly is pending.')
+        if self._mode() != 0:
+            raise ValueError('Sinusoidal TE requires m=0.')
         # find normal (outward) vector...
         mesh = engine.get_emesh(mm=self)
         fespace = engine.fespaces[self.get_root_phys().dep_vars[0]]
@@ -366,8 +507,9 @@ class EM2Da_Port(EM2Da_Bdry):
         return c1, c2
 
     def has_lf_contribution(self, kfes):
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
+        self.vt.preprocess_params(self, keys=self.legacy_parameters)
+        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
+            self, keys=self.legacy_parameters)
         if kfes == 1:
             if self.mode == 'TE':
                 return inc_amp != 0
@@ -387,8 +529,9 @@ class EM2Da_Port(EM2Da_Bdry):
         else:
             dprint1("Add LF contribution(imag)" + str(self._sel_index))
 
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
+        self.vt.preprocess_params(self, keys=self.legacy_parameters)
+        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
+            self, keys=self.legacy_parameters)
 
         Hrz, Hphi = self.get_h_coeff_cls()
         inc_wave = inc_amp * np.exp(1j * inc_phase / 180. * np.pi)
@@ -445,8 +588,9 @@ class EM2Da_Port(EM2Da_Bdry):
         kfes = kwargs.pop('kfes', 0)
         dprint1("Add Extra contribution" + str(self._sel_index))
 
-        self.vt.preprocess_params(self)
-        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(self)
+        self.vt.preprocess_params(self, keys=self.legacy_parameters)
+        inc_amp, inc_phase, eps, mur = self.vt.make_value_or_expression(
+            self, keys=self.legacy_parameters)
 
         Erz, Ephi = self.get_e_coeff_cls()
         Hrz, Hphi = self.get_h_coeff_cls()

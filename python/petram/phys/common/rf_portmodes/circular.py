@@ -4,7 +4,7 @@ Circular PEC waveguide TE/TM with signed azimuthal harmonics.
 import numpy as np
 from scipy.special import jn_zeros, jnp_zeros, jv, jvp
 
-from .common import build_portprofile
+from .common import build_local_portprofile
 from ._cylindrical import scalar_profile
 
 
@@ -35,13 +35,12 @@ def generate_portprofile(geometry, mode, parameters):
 
     family, m, n = mode.family, mode.m, mode.n
     radius = geometry.a
-    frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
     kc = cutoff_wavenumber(family, m, n, radius)
     m, n = int(m), int(n)
     order, zero = abs(m), kc*radius
     # Integral of |J_m(kc*r) exp(i*m*theta)|^2 over the disk.
     scalar_integral = np.pi*radius**2*(jvp(order, zero)**2
                         + (1-order**2/zero**2)*jv(order, zero)**2)
-    profile = scalar_profile(m, kc, 1., 0., frame)
-    return build_portprofile(geometry, mode, parameters, kc, profile,
+    profile = scalar_profile(m, kc, 1., 0.)
+    return build_local_portprofile(geometry, mode, parameters, kc, profile,
                              kc**2*scalar_integral)

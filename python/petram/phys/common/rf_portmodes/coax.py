@@ -6,7 +6,7 @@ from numba import njit
 from scipy.optimize import brentq
 from scipy.special import jv, jvp, yv, yvp
 
-from .common import build_portprofile
+from .common import build_local_portprofile
 from ._cylindrical import scalar_profile
 
 
@@ -63,21 +63,17 @@ def generate_portprofile(geometry, mode, parameters):
 
     family, m, n = mode.family, mode.m, mode.n
     a, b = geometry.a, geometry.b
-    frame = (geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm)
     kc = cutoff_wavenumber(family, m, n, a, b)
     m, n = int(m), int(n)
-    origin, axis1, axis2, normal = frame
     if family == 'TEM':
         @njit
-        def profile(x):
-            displacement = x-origin
-            u, v = np.dot(displacement, axis1), np.dot(displacement, axis2)
+        def profile(u, v):
             radius2 = u*u+v*v
             if radius2 == 0:
                 raise ValueError("Coaxial TEM is undefined on the axis")
-            return 0., (u*axis1+v*axis2)/radius2
+            return 0., u/radius2, v/radius2
 
-        return build_portprofile(geometry, mode, parameters, 0., profile,
+        return build_local_portprofile(geometry, mode, parameters, 0., profile,
                                  2*np.pi*np.log(b/a))
 
     order = abs(m)
@@ -94,6 +90,6 @@ def generate_portprofile(geometry, mode, parameters):
         return .5*r*r*(derivative**2+(1-order**2/(kc*r)**2)*value**2)
 
     scalar_integral = 2*np.pi*(radial_primitive(b)-radial_primitive(a))
-    profile = scalar_profile(m, kc, jweight, yweight, frame)
-    return build_portprofile(geometry, mode, parameters, kc, profile,
+    profile = scalar_profile(m, kc, jweight, yweight)
+    return build_local_portprofile(geometry, mode, parameters, kc, profile,
                              kc**2*scalar_integral)

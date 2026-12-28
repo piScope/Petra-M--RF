@@ -1,47 +1,166 @@
-'''
-  Definition of 3D port modes
+"""
+Port profile conversion and MFEM coefficient adapters.
+"""
+from dataclasses import replace
 
-  TE Mode
-    Expression are based on Microwave Engineering p122 - p123.
-    Note that it consists from two terms
-       1)  \int dS W \dot n \times iwH (VectorFETangentIntegrator does this)
-       2)  an weighting to evaulate mode amplutude from the E field
-           on a boundary
-  TEM Mode
-       E is parallel to the periodic edge
-       Mode number is ignored (of course)
+import numpy as np
+from numba import njit, types
 
-  About sign of port phasing.
-       positive phasing means the incoming wave appears later (phase delay)
-       at the port
-
-  Note: jcH returns H/mu0 (which is B)
-'''
 from petram.mfem_config import use_parallel
-from numpy import sin, cos, exp, sqrt, array, sum, pi, log, cross, arctan2
-
-from petram.phys.phys_const import epsilon0, mu0
-
-import petram.debug as debug
-dprint1, dprint2, dprint3 = debug.init_dprints('EM3D_PortMode')
+from petram.phys.common.rf_portmodes.common import (
+    PortProfile, PortProfile2D, PortProfile2Da, generate_local_portprofile,
+)
 
 if use_parallel:
     import mfem.par as mfem
-    from mfem.common.mpi_debug import nicePrint
-    '''
-    from mpi4py import MPI
-    num_proc = MPI.COMM_WORLD.size
-    myid     = MPI.COMM_WORLD.rank
-    '''
 else:
     import mfem.ser as mfem
-    nicePrint = dprint1
 
-def analytical_port_coefficients(profile, cnorm):
+
+def _field_in_3d(geometry, beta, field):
     """
-    Compile the electric trace and magnetic weak-form coefficient for MFEM.
+    Adapt a local aperture evaluator to physical Cartesian positions.
     """
-    from numpy import dot
+    if geometry.kind == 'radial_plate':
+        @njit
+        def evaluate(x):
+            phi = np.arctan2(x[1], x[0])
+            azimuthal, axial, radial = field(phi, x[2])
+            cos_phi, sin_phi = np.cos(phi), np.sin(phi)
+            return np.array([cos_phi*radial - sin_phi*azimuthal,
+                             sin_phi*radial + cos_phi*azimuthal, axial])
+
+        return evaluate
+
+    origin, axis1, axis2, normal = geometry.ctr, geometry.ax1, geometry.ax2, geometry.norm
+
+    @njit
+    def evaluate(x):
+        displacement = x-origin
+        u, v = np.dot(displacement, axis1), np.dot(displacement, axis2)
+        field_u, field_v, field_normal = field(u, v)
+        phase = np.exp(1j*beta*np.dot(displacement, normal))
+        return phase*(field_u*axis1 + field_v*axis2 + field_normal*normal)
+
+    return evaluate
+
+
+def _split_profile(local, normal, *, axisymmetric):
+    """
+    Return physical port fields split by the vector and scalar FE spaces.
+    """
+    geometry, beta = local.geometry, local.beta
+    e_full = _field_in_3d(geometry, beta, local._electric_components)
+    h_full = _field_in_3d(geometry, beta, local._magnetic_components)
+    second = 2 if axisymmetric else 1
+    scalar = 1 if axisymmetric else 2
+    nx, ny = normal
+
+    @njit
+    def sample_point(x):
+        if axisymmetric:
+            return np.array([x[0], 0., x[1]])
+        return np.array([x[0], x[1], 0.])
+
+    @njit
+    def electric_vector(x):
+        field = e_full(sample_point(x))
+        tangential = -ny*field[0] + nx*field[second]
+        return np.array([-ny*tangential, nx*tangential])
+
+    @njit
+    def electric_scalar(x):
+        field = e_full(sample_point(x))[scalar]
+        return x[0]*field if axisymmetric else field
+
+    @njit
+    def magnetic_vector(x):
+        field = h_full(sample_point(x))
+        return np.array([field[0], field[second]])
+
+    @njit
+    def magnetic_scalar(x):
+        return h_full(sample_point(x))[scalar]
+
+    profile_type = PortProfile2Da if axisymmetric else PortProfile2D
+    return profile_type(geometry=geometry, mode=local.mode, parameters=local.parameters,
+                        electric=(electric_vector, electric_scalar),
+                        magnetic=(magnetic_vector, magnetic_scalar),
+                        epsilon=local.epsilon, mu=local.mu, beta=beta, kc=local.kc,
+                        complex_power=local.complex_power)
+
+
+def _normal_2da(geometry):
+    """
+    Return the outward normal in the (r, z) section.
+    """
+    return (1., 0.) if geometry.kind == 'radial_plate' else (0., geometry.norm[2])
+
+
+def _analytical_port_coefficients_2d(profile, cnorm, normal, *, axisymmetric):
+    """
+    Compile a vector and scalar coefficient pair for each physical field.
+    """
+    electric_vector, electric_scalar = profile.electric
+    magnetic_vector, magnetic_scalar = profile.magnetic
+    nx, ny = normal
+    scale = 1j*profile.parameters.omega*cnorm
+
+    @mfem.jit.vector(sdim=2, shape=(2,), complex=True)
+    def electric_trace_vector(x):
+        return electric_vector(x)
+
+    @mfem.jit.scalar(sdim=2, complex=True)
+    def electric_trace_scalar(x):
+        return electric_scalar(x)
+
+    @mfem.jit.vector(sdim=2, shape=(2,), complex=True)
+    def magnetic_boundary_vector(x):
+        value = scale*magnetic_scalar(x)
+        # In (r,z), the cylindrical basis has the opposite ordering from (x,y,z).
+        if axisymmetric:
+            return x[0]*value*np.array([-ny, nx])
+        return value*np.array([ny, -nx])
+
+    @mfem.jit.scalar(sdim=2, complex=True)
+    def magnetic_boundary_scalar(x):
+        field = magnetic_vector(x)
+        value = scale*(nx*field[1] - ny*field[0])
+        return -value if axisymmetric else value
+
+    return ((electric_trace_vector, electric_trace_scalar),
+            (magnetic_boundary_vector, magnetic_boundary_scalar))
+
+
+def portprofile_3d(profile):
+    """
+    Adapt a local profile for Cartesian full-field consumers.
+    """
+    electric = _field_in_3d(profile.geometry, profile.beta, profile._electric_components)
+    magnetic = _field_in_3d(profile.geometry, profile.beta, profile._magnetic_components)
+    # Compile without evaluating at origin, which is outside a coax aperture.
+    signature = (types.float64[::1],)
+    electric.compile(signature)
+    magnetic.compile(signature)
+    return PortProfile(geometry=profile.geometry, mode=profile.mode, parameters=profile.parameters,
+                       electric=electric, magnetic=magnetic, epsilon=profile.epsilon,
+                       mu=profile.mu, beta=profile.beta, kc=profile.kc,
+                       complex_power=profile.complex_power)
+
+
+def generate_portprofile_3d(geometry, mode, parameters):
+    """
+    Generate a physical profile evaluated in three spatial coordinates.
+    """
+    return portprofile_3d(generate_local_portprofile(geometry, mode, parameters))
+
+
+def analytical_port_coefficients_3d(profile, cnorm):
+    """
+    Compile the EM3D tangential E and scaled H vector coefficients.
+    """
+    if profile.geometry.kind == 'radial_plate':
+        raise ValueError('Use the EM2Da coefficient adapter for radial plates.')
 
     electric, magnetic = profile.electric, profile.magnetic
     normal = profile.geometry.norm.astype(complex)
@@ -50,7 +169,7 @@ def analytical_port_coefficients(profile, cnorm):
     @mfem.jit.vector(sdim=3, shape=(3,), complex=True)
     def electric_trace(x):
         field = electric(x)
-        return field-normal*dot(normal, field)
+        return field-normal*np.dot(normal, field)
 
     @mfem.jit.vector(sdim=3, shape=(3,), complex=True)
     def magnetic_boundary(x):
@@ -60,363 +179,62 @@ def analytical_port_coefficients(profile, cnorm):
     return electric_trace, magnetic_boundary
 
 
-'''
-   rectangular wg TE
-'''
-
-
-def get_portmode_coeff_cls(mode):
-    if mode == 'TEM':
-        return C_Et_TEM, C_jwHt_TEM
-    elif mode == 'TE':
-        return C_Et_TE, C_jwHt_TE
-    elif mode == 'Coax(TEM)':
-        return C_Et_CoaxTEM, C_jwHt_CoaxTEM
-    elif mode == 'Circular(TE)':
-        return C_Et_CircularTE, C_jwHt_CircularTE
-    else:
-        raise NotImplementedError(
-            "you must implement this mode")
-
-
-def TE_norm(m, n, a, b, alpha, gamma):
-    if m == 0:
-        return sqrt(a*b * alpha*gamma/8*n*n/b/b*2)
-    elif n == 0:
-        return sqrt(a*b * alpha*gamma/8*m*m/a/a*2)
-    else:
-        return sqrt(a*b * alpha*gamma/8*(m*m/a/a + n*n/b/b))
-
-
-class C_Et_TE(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0,
-                 m=0, n=1):
-        self.real = real
-        self.a, self.b, self.c = bdry.a, bdry.b, bdry.c
-        self.a_vec, self.b_vec = bdry.a_vec, bdry.b_vec
-        self.m, self.n = m, n
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-
-        k = eps*omega*sqrt(eps*epsilon0 * mur*mu0)
-        kc = sqrt((self.m*pi/bdry.a)**2 +
-                  (self.n*pi/bdry.b)**2)
-        beta = sqrt(k**2 - kc**2)
-        # self.AA = 1.0 ##
-        alpha = omega*mur*mu0*pi/kc/kc
-        gamma = beta*pi/kc/kc
-        norm = TE_norm(self.m, self.n, self.a, self.b, alpha, gamma)
-        self.AA = alpha/norm*amp * exp(1j*phase*pi/180.)
-        dprint2("normalization to old ", self.AA)
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-
-    def EvalValue(self, x):
-        p = array(x)
-        # x, y is positive (first quadrant)
-        x = abs(sum((p - self.c)*self.a_vec))
-        y = abs(sum((p - self.c)*self.b_vec))
-
-        Ex = self.AA * self.n/self.b*(
-            cos(self.m*pi*x/self.a) *
-            sin(self.n*pi*y/self.b))
-        Ey = - self.AA * self.m/self.a*(
-            sin(self.m*pi*x/self.a) *
-            cos(self.n*pi*y/self.b))
-
-        E = Ex*self.a_vec + Ey*self.b_vec
-        if self.real:
-            return -E.real
-        else:
-            return -E.imag
-
-
-class C_jwHt_TE(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0,
-                 cnorm=1.0, m=0, n=1):
-        self.real = real
-        self.phase = phase  # phase !=0 for incoming wave
-
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        # cnorm = bdry.get_root_phys().get_coeff_norm()
-
-        self.a, self.b, self.c = bdry.a, bdry.b, bdry.c
-        self.a_vec, self.b_vec = bdry.a_vec, bdry.b_vec
-        self.m, self.n = m, n
-
-        k = eps*omega*sqrt(eps*epsilon0 * mur*mu0)
-        kc = sqrt((self.m*pi/bdry.a)**2 +
-                  (self.n*pi/bdry.b)**2)
-        if kc > k:
-            raise ValueError('Mode does not propagate')
-        beta = sqrt(k**2 - kc**2)
-        dprint1("propagation constant:" + str(beta))
-
-        alpha = omega*mur*mu0*pi/kc/kc
-        gamma = beta*pi/kc/kc
-        norm = TE_norm(self.m, self.n, self.a, self.b, alpha, gamma)
-        self.AA = omega*gamma/norm*amp*cnorm
-
-        # AA = omega*mur*mu0*pi/kc/kc*amp
-        # self.AA = omega*beta*pi/kc/kc/AA
-        # self.AA = omega*beta*pi/kc/kc*amp/1000.
-
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-
-    def EvalValue(self, x):
-        p = array(x)
-        # x, y is positive (first quadrant)
-        x = abs(sum((p - self.c)*self.a_vec))
-        y = abs(sum((p - self.c)*self.b_vec))
-
-        Hx = 1j*self.AA * self.m/self.a*(
-            sin(self.m*pi*x/self.a) *
-            cos(self.n*pi*y/self.b))
-        Hy = 1j*self.AA * self.n/self.b*(
-            cos(self.m*pi*x/self.a) *
-            sin(self.n*pi*y/self.b))
-
-        H = Hx*self.a_vec + Hy*self.b_vec
-
-        H = H * exp(1j*self.phase/180.*pi)
-        if self.real:
-            return H.real
-        else:
-            return H.imag
-
-
-'''
-   rectangular port parallel metal TEM
-'''
-
-
-class C_Et_TEM(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0, **kargs):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        self.real = real
-        self.a_vec, self.b_vec = bdry.a_vec, bdry.b_vec
-        self.AA = 1.0*amp * exp(1j*phase*pi/180.)
-
-    def EvalValue(self, x):
-        Ex = self.AA
-        E = -Ex*self.b_vec
-        if self.real:
-            return -E.real
-        else:
-            return -E.imag
-
-
-class C_jwHt_TEM(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0, cnorm=1.0, **kargs):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        # cnorm = bdry.get_root_phys().get_coeff_norm()
-
-        self.real = real
-        self.phase = phase  # phase !=0 for incoming wave
-        self.a_vec, self.b_vec = bdry.a_vec, bdry.b_vec
-        self.AA = omega*sqrt(epsilon0*eps/mu0/mur)*amp*cnorm
-
-    def EvalValue(self, x):
-        Hy = 1j*self.AA
-        H = Hy*self.a_vec
-        H = H * exp(1j*self.phase*pi/180.)
-        if self.real:
-            return H.real
-        else:
-            return H.imag
-
-
-'''
-   coax port TEM
-'''
-
-
-def coax_norm(a, b, mur, eps):
-    return sqrt(1/pi/sqrt(epsilon0*eps/mu0/mur)/log(b/a))
-
-
-class C_Et_CoaxTEM(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0, **kargs):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-
-        self.real = real
-        self.a = bdry.a
-        self.b = bdry.b
-        self.ctr = bdry.ctr
-        self.AA = coax_norm(self.a, self.b, mur, eps) * \
-            amp * exp(1j*phase*pi/180.)
-
-    def EvalValue(self, x):
-        r = (x - self.ctr)
-        rho = sqrt(sum(r**2))
-        nr = r/rho
-
-#       E = nr*log(self.b/rho)/log(self.b/self.a)
-#       E = nr/log(self.b/self.a)/rho
-        E = nr/rho*self.AA
-        if self.real:
-            return E.real
-        else:
-            return E.imag
-
-
-class C_jwHt_CoaxTEM(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0, cnorm=1.0, **kargs):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        # cnorm = bdry.get_root_phys().get_coeff_norm()
-
-        self.real = real
-        self.norm = bdry.norm
-        self.a = bdry.a
-        self.b = bdry.b
-        self.ctr = bdry.ctr
-        self.phase = phase  # phase !=0 for incoming wave
-        # self.AA = omega*sqrt(epsilon0*eps/mu0/mur)
-        self.AA = coax_norm(self.a, self.b, mur, eps) * \
-            omega*sqrt(epsilon0*eps/mu0/mur)*amp*cnorm
-
-    def EvalValue(self, x):
-        r = (x - self.ctr)
-        rho = sqrt(sum(r**2))
-        nr = r/rho
-        nr = cross(nr, self.norm)
-#       H = nr*log(self.b/rho)/log(self.b/self.a)
-#       H = nr/log(self.b/self.a)/rho
-        H = 1j*nr/rho*self.AA
-        # H = 1j*self.AA*H
-        H = H * exp(1j*self.phase*pi/180.)
-        if self.real:
-            return -H.real
-        else:
-            return -H.imag
-
-
-'''
-   circular port TEM
-'''
-
-
-def circular_norm():
-    # ToDo
-    return 1.0
-
-
-class C_CircularTE(mfem.VectorPyCoefficient):
-    def __init__(self, sdim, bdry, real=True, eps=1.0, mur=1.0, amp=1.0, phase=0.0, cnorm=1.0,
-                 m=0, n=1):
-        mfem.VectorPyCoefficient.__init__(self, sdim)
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-
-        self.real = real
-        self.m = m
-        self.n = n
-        self.a = bdry.a  #
-        self.ctr = bdry.ctr
-        self.ax1 = bdry.ax1
-        self.ax2 = bdry.ax2
-        self.norm = bdry.norm
-        self.cnorm = cnorm
-        self.phase = phase
-
-        self.amp = amp
-
-        freq, omega = bdry.get_root_phys().get_freq_omega()
-        self.omega = omega
-
-        from scipy.special import jnp_zeros
-
-        xzero = jnp_zeros(abs(self.m), self.n)[-1]
-        kc = xzero/self.a
-        k = eps*omega*sqrt(epsilon0*eps * mu0*mur)
-        if k**2 < kc**2:
-            assert False, "mode does not propagte"
-
-        self.kg = sqrt(k**2-kc**2)
-        self.kc = kc
-        #print("kc", self.kc)
-        self.AA = circular_norm() * amp * exp(1j*phase*pi/180.)
-
-    def compute_jv_x(self, rr):
-        from scipy.special import jv
-        from math import factorial
-
-        m = abs(self.m)
-        kc = self.kc
-
-        if m > 0:
-            x = rr*kc
-            if x < 0.001:
-                jv_x = 0
-                for i in range(5):
-                  jv_x += (-1)**i /factorial(i)/factorial(m+i) *x**(2*i + m-1)/2**(2*i + m)
-            else:
-                jv_x = jv(m, x)/x
-            jv_x = jv_x*kc
-        else:
-            return 0
-
-        if m < 0:
-            jv_x*(-1)**m
-        return jv_x
-
-class C_Et_CircularTE(C_CircularTE):
-    def EvalValue(self, x):
-        r = (x - self.ctr)
-        rr = sqrt(sum(r**2))
-        th = arctan2(sum(r*self.ax2), sum(r*self.ax1))
-
-        nr = self.ax1*cos(th) + self.ax2*sin(th)
-        nt = -self.ax1*sin(th) + self.ax2*cos(th)
-
-        jv_x = self.compute_jv_x(rr)
-
-        from scipy.special import jvp
-        
-        if self.m > 0:
-            Er = self.m * jv_x*exp(1j*self.m*th-1j*pi/2)
-        else:
-            Er = self.m * jv_x*exp(1j*self.m*th-1j*pi/2)*(-1)**self.m
-
-        Et = self.kc*jvp(self.m, rr*self.kc)*exp(1j*self.m*th)
-
-
-        E = (Er*nr + Et*nt) * self.AA
-
-        if self.real:
-            return E.real
-        else:
-            return E.imag
-
-
-class C_jwHt_CircularTE(C_CircularTE):
-    def EvalValue(self, x):
-        r = (x - self.ctr)
-        rr = sqrt(sum(r**2))
-        th = arctan2(sum(r*self.ax2), sum(r*self.ax1))
-
-        nr = self.ax1*cos(th) + self.ax2*sin(th)
-        nt = -self.ax1*sin(th) + self.ax2*cos(th)
-
-        jv_x = self.compute_jv_x(rr)
-
-        from scipy.special import jvp
-
-        # Hr = -self.kg*self.kc/self.omega*jvp(self.m, rr*self.kc)*cos(self.m*th)
-        # Ht =  self.kg*self.m/self.omega/rr*jv(self.m, rr*self.kc)*sin(self.m*th)
-        Hr = self.kg*self.kc/self.omega * \
-            jvp(self.m, rr*self.kc)*exp(1j*self.m*th)
-        #Ht = self.kg*self.m/self.omega/rr * \
-        #    jv(self.m, rr*self.kc)*exp(1j*self.m*th)
-        if self.m >= 0:
-            Ht = -self.kg*self.m/self.omega*jv_x*exp(1j*self.m*th-1j*pi/2)
-        else:
-            Ht = -self.kg*self.m/self.omega*jv_x*exp(1j*self.m*th-1j*pi/2)*(-1)**self.m
-
-        H = 1j*self.omega*(Hr*nr + Ht*nt) * self.AA*self.cnorm /mu0
-
-        if self.real:
-            return -H.real
-        else:
-            return -H.imag
+def generate_portprofile_2da(geometry, mode, parameters):
+    """
+    Generate vector E_rz and scalar r*E_phi traces with physical H fields.
+
+    Circular and coaxial ports have an axial normal. The radial profile
+    represents the exterior toward larger r.
+    """
+    if geometry.kind in ('circular', 'coax'):
+        if not np.allclose(geometry.norm[:2], 0.):
+            raise ValueError('An axial EM2Da port requires a normal parallel to z.')
+        geometry = replace(geometry, ctr=(0., 0., geometry.ctr[2]),
+                           ax1=(1., 0., 0.), ax2=(0., 1., 0.))
+    elif geometry.kind != 'radial_plate':
+        raise ValueError('EM2Da requires circular, coax, or radial_plate geometry.')
+    local = generate_local_portprofile(geometry, mode, parameters)
+    return _split_profile(local, _normal_2da(geometry), axisymmetric=True)
+
+
+def analytical_port_coefficients_2da(profile, cnorm):
+    """
+    Return electric trace and outgoing magnetic coefficient pairs in ND/H1 order.
+
+    The magnetic terms supply i*omega*cnorm times n cross H, with radial
+    weight r for the meridional ND test and unit weight for the r*E_phi test.
+    """
+    return _analytical_port_coefficients_2d(
+        profile, cnorm, _normal_2da(profile.geometry), axisymmetric=True)
+
+
+def generate_portprofile_2d(geometry, mode, parameters, *, kz):
+    """
+    Generate planar parallel-plate E_xy and E_z traces at the model's kz.
+
+    The aperture line follows geometry.ax2. Its width is geometry.b.
+    Local axis1 follows global z, and power is measured per metre in z.
+    """
+    from .rf_portmodes.parallel_plate import generate_portprofile_2d as generate_plate_profile
+
+    if geometry.kind != 'plate':
+        raise ValueError('The planar port adapter currently requires plate geometry.')
+    geometry = replace(geometry, ctr=(geometry.ctr[0], geometry.ctr[1], 0.),
+                       ax1=(0., 0., 1.))
+    local = generate_plate_profile(geometry, mode, parameters, kz)
+    return _split_profile(local, geometry.norm[:2], axisymmetric=False)
+
+
+def analytical_port_coefficients_2d(profile, cnorm):
+    """
+    Return electric trace and outgoing magnetic coefficient pairs in ND/H1 order.
+
+    The magnetic terms supply i*omega*cnorm times n cross H in the planar
+    vector and scalar test spaces.
+    """
+    return _analytical_port_coefficients_2d(
+        profile, cnorm, profile.geometry.norm[:2], axisymmetric=False)
+
+
+# Compatibility entry point for existing callers of the EM3D adapter.
+analytical_port_coefficients = analytical_port_coefficients_3d
