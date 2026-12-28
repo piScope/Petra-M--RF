@@ -77,7 +77,7 @@ class PortModeDialog(DialogWithWindowList):
 
     def __init__(self, parent, candidates, settings, title='Multimode port settings',
                  candidate_provider=None, diagnostic=None, forward_power=None,
-                 *, mode_restriction=None):
+                 *, mode_restriction=None, power_unit='W'):
         import wx.grid as gridlib
         super().__init__(parent, title=title, size=(1100, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -116,6 +116,10 @@ class PortModeDialog(DialogWithWindowList):
         self.grid.SetColLabelSize(42)
         self.grid.SetDefaultRowSize(28)
         for column, (label, width) in enumerate(self.columns):
+            if label == 'Real forward\n[W]':
+                label = f'Real forward\n[{power_unit}]'
+            elif label == 'Power' and power_unit != 'W':
+                label = f'Power\n[{power_unit}]'
             self.grid.SetColLabelValue(column, label)
             self.grid.SetColSize(column, width)
         self.message = wx.StaticText(self, label='')

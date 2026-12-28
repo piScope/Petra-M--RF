@@ -89,7 +89,47 @@ def generate_portprofile_2d(geometry, mode, parameters, kz):
     """
     Generate a plate mode at fixed kz with power per unit length in z.
     """
-    if mode.n != 0:
-        raise ValueError("Use Fourier order zero with a prescribed EM2D kz")
-    kc = _cutoff(mode.family, mode.m, geometry.b, kz)
+    if geometry.kind == 'periodic_line':
+        return _generate_periodic_line(geometry, mode, parameters, kz)
+    kc = cutoff_wavenumber_2d(mode.family, mode.m, mode.n, geometry.b, kz)
     return _generate(geometry, mode, parameters, kz, 0., 1., kc)
+
+
+def cutoff_wavenumber_2d(family, p, n, gap, kz):
+    """
+    Return the cutoff for plate order p with fixed out-of-plane wavenumber.
+    """
+    if n != 0:
+        raise ValueError("Use Fourier order zero with a prescribed EM2D kz")
+    return _cutoff(family, p, gap, kz)
+
+
+def _generate_periodic_line(geometry, mode, parameters, kz):
+    """
+    Generate a plane wave for one signed Floquet order across the aperture.
+    """
+    gap = geometry.b
+    q = (parameters.floquet_phase + 2*np.pi*mode.n)/gap
+    kc = cutoff_periodic_line(mode.family, mode.m, mode.n, gap, parameters.floquet_phase, kz)
+    if kc == 0.:
+        @njit
+        def profile(u, v):
+            return 0j, 1.+0j, 0j
+
+        return build_local_portprofile(geometry, mode, parameters, kc, profile, gap)
+
+    @njit
+    def profile(u, v):
+        psi = np.exp(1j*(kz*u + q*(v+gap/2)))
+        return psi, 1j*kz*psi, 1j*q*psi
+
+    return build_local_portprofile(geometry, mode, parameters, kc, profile, kc**2*gap)
+
+
+def cutoff_periodic_line(family, p, n, gap, phase, kz):
+    """
+    Return the Fourier cutoff for the translated planar guide.
+    """
+    if family not in ('TE', 'TM') or p != 0 or int(n) != n:
+        raise ValueError('A Floquet aperture uses TE(0,l) or TM(0,l) with signed integer order l.')
+    return np.hypot(kz, (phase+2*np.pi*n)/gap)

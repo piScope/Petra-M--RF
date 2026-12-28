@@ -1,0 +1,154 @@
+{
+  "format_version": 1,
+  "saved_data_version": 0,
+  "model": {
+    "name": "Root",
+    "class": "petram.mfem_model.MFEM_ModelRoot",
+    "children": [
+      {
+        "name": "General",
+        "class": "petram.mfem_model.MFEM_GeneralRoot",
+        "attributes": {
+          "ns_name": "'global'"
+        }
+      },
+      {
+        "name": "Geometry",
+        "class": "petram.mfem_model.MFEM_GeomRoot"
+      },
+      {
+        "name": "Mesh",
+        "class": "petram.mfem_model.MFEM_MeshRoot",
+        "children": [
+          {
+            "name": "Mesh1",
+            "class": "petram.mesh.mesh_model.MFEMMesh",
+            "children": [
+              {
+                "name": "Mesh2D1",
+                "class": "petram.mesh.mesh_model.Mesh2D",
+                "attributes": {
+                  "refine": "0",
+                  "xlength_txt": "'0.085'",
+                  "xnsegs_txt": "'26'",
+                  "ylength_txt": "'0.055'",
+                  "ynsegs_txt": "'13'"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Phys",
+        "class": "petram.mfem_model.MFEM_PhysRoot",
+        "children": [
+          {
+            "name": "EM2D1",
+            "class": "petram.phys.em2d.em2d_model.EM2D",
+            "attributes": {
+              "coeffnorm_txt": "'1.2566370614359173e-06'",
+              "freq_txt": "'6000000000.0'",
+              "order_txt": "'3'"
+            },
+            "children": [
+              {
+                "name": "Domain",
+                "class": "petram.phys.em2d.em2d_model.EM2D_DefDomain",
+                "children": [
+                  {
+                    "name": "Fill",
+                    "class": "petram.phys.em2d.em2d_vac.EM2D_Vac",
+                    "attributes": {
+                      "Nz_txt": "'24.0'",
+                      "sel_index_txt": "'1'",
+                      "sigma_txt": "'0.015'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Boundary",
+                "class": "petram.phys.em2d.em2d_model.EM2D_DefBdry",
+                "children": [
+                  {
+                    "name": "Walls",
+                    "class": "petram.phys.em2d.em2d_pec.EM2D_PEC",
+                    "attributes": {
+                      "sel_index_txt": "'remaining'"
+                    }
+                  },
+                  {
+                    "name": "Port1",
+                    "class": "petram.phys.em2d.em2d_port.EM2D_Port",
+                    "attributes": {
+                      "kz_txt": "'24.0'",
+                      "modemn": "'Parallel-plate(MM)'",
+                      "mode_settings": "{'retained': 'TE(0,0) TE(1,0) TM(1,0) TE(3,0)', 'candidate_count': None, 'excitation': {'TE(0,0)': {'power': '4', 'phase': '37'}, 'TE(1,0)': {'power': '0', 'phase': '0'}, 'TM(1,0)': {'power': '0', 'phase': '0'}, 'TE(3,0)': {'power': '0', 'phase': '0'}}}",
+                      "sel_index_txt": "'1'",
+                      "sigma_txt": "'0.015'"
+                    }
+                  },
+                  {
+                    "name": "Port2",
+                    "class": "petram.phys.em2d.em2d_port.EM2D_Port",
+                    "attributes": {
+                      "kz_txt": "'24.0'",
+                      "modemn": "'Parallel-plate(MM)'",
+                      "mode_settings": "{'retained': 'TE(0,0) TE(1,0) TM(1,0) TE(3,0)', 'candidate_count': None, 'excitation': {'TE(0,0)': {'power': '0', 'phase': '0'}, 'TE(1,0)': {'power': '0', 'phase': '0'}, 'TM(1,0)': {'power': '0', 'phase': '0'}, 'TE(3,0)': {'power': '0', 'phase': '0'}}}",
+                      "port_idx": "2",
+                      "sel_index_txt": "'2'",
+                      "sigma_txt": "'0.015'"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Pair",
+                "class": "petram.phys.em2d.em2d_model.EM2D_DefPair"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "InitialValue",
+        "class": "petram.mfem_model.MFEM_InitRoot"
+      },
+      {
+        "name": "PostProcess",
+        "class": "petram.mfem_model.MFEM_PostProcessRoot"
+      },
+      {
+        "name": "Solver",
+        "class": "petram.mfem_model.MFEM_SolverRoot",
+        "children": [
+          {
+            "name": "Parametric1",
+            "class": "petram.solver.parametric.Parametric",
+            "attributes": {
+              "assembly_method": "1",
+              "scanner": "'PortScan([2, 1], propagating_only=True)'"
+            },
+            "children": [
+              {
+                "name": "Stationary1",
+                "class": "petram.solver.std_solver_model.StdSolver",
+                "attributes": {
+                  "phys_model": "'EM2D1'"
+                },
+                "children": [
+                  {
+                    "name": "SuperLU1",
+                    "class": "petram.solver.superlu_model.SuperLU"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "relocatable": true
+}

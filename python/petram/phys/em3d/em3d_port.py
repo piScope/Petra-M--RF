@@ -41,21 +41,21 @@ else:
 data = (('inc_amp', VtableElement('inc_amp', type='complex',
                                   guilabel='incoming amp',
                                   default=1.0,
-                                  tip="amplitude of incoming wave")),
+                                  tip="Amplitude of incoming wave")),
         ('inc_phase', VtableElement('inc_phase', type='float',
                                     guilabel='incoming phase (deg)',
                                     default=0.0,
-                                    tip="phase of incoming wave")),
+                                    tip="Phase of incoming wave")),
         ('epsilonr', VtableElement('epsilonr', type='complex',
                                    guilabel='epsilonr',
                                    default=1.0,
-                                   tip="relative permittivity")),
+                                   tip="Relative permittivity")),
         ('mur', VtableElement('mur', type='complex',
                               guilabel='mur',
                               default=1.0,
-                              tip="relative permeability")),
-        ('sigma', VtableElement('sigma', type='complex', guilabel='sigma [S/m]',
-                                default=0., tip="port medium conductivity")),)
+                              tip="Relative permeability")),
+        ('sigma', VtableElement('sigma', type='complex', guilabel='sigma',
+                                default=0., tip="Conductivity [S/m]")),)
 
 
 def bdry_constraints():

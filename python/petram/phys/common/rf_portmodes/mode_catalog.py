@@ -68,7 +68,7 @@ def parse_mode_label(label):
     return PortMode(family, int(m), int(n))
 
 
-def _cutoff_function(geometry, parameters):
+def _cutoff_function(geometry, parameters, *, kz=None):
     """
     Bind the aperture dimensions and external conditions to its cutoff helper.
     """
@@ -83,8 +83,13 @@ def _cutoff_function(geometry, parameters):
     if geometry.kind == 'coax':
         return partial(coax.cutoff_wavenumber, a=a, b=b)
     if geometry.kind == 'plate':
+        if kz is not None:
+            return partial(parallel_plate.cutoff_wavenumber_2d, gap=b, kz=kz)
         return partial(parallel_plate.cutoff_wavenumber, period=a, gap=b,
                        floquet_phase=parameters.floquet_phase)
+    if geometry.kind == 'periodic_line':
+        return partial(parallel_plate.cutoff_periodic_line, gap=b,
+                       phase=parameters.floquet_phase, kz=kz)
     if geometry.kind == 'radial_plate':
         return partial(radial_parallel_plate.cutoff_wavenumber, gap=b)
     raise NotImplementedError(f'Unsupported port aperture: {geometry.kind}')
@@ -124,14 +129,14 @@ def _candidate_factory(geometry, parameters):
     return candidate
 
 
-def analyze_mode_candidates(geometry, parameters, labels):
+def analyze_mode_candidates(geometry, parameters, labels, *, kz=None):
     """
     Compute actual beta and lossless-reference classification without JIT fields.
 
     Exact actual cutoff remains visible as beta=0 for the dialog diagnostic.
     No retained-mode or excitation setting is changed by this calculation.
     """
-    cutoff = _cutoff_function(geometry, parameters)
+    cutoff = _cutoff_function(geometry, parameters, kz=kz)
     candidate = _candidate_factory(geometry, parameters)
     candidates = []
     for label in labels:
@@ -254,14 +259,33 @@ def _radial_display_modes(geometry):
         heappush(queue, (hypot(m/radius, (n+1)*pi/gap), m, n+1))
 
 
-def enumerate_mode_candidates(geometry, parameters, candidate_count=None, *, harmonic=None):
+def _planar_plate_cutoffs(geometry, parameters, kz):
+    """
+    Yield the fixed-kz planar spectrum, keeping degenerate plate orders together.
+    """
+    from itertools import count
+
+    cutoff = _cutoff_function(geometry, parameters, kz=kz)
+    if geometry.kind == 'periodic_line':
+        for order in _mode_orders('plate', 'TE', 1, parameters.floquet_phase):
+            yield cutoff('TE', 0, order), (f'TE(0,{order})', f'TM(0,{order})')
+        return
+    if kz == 0:
+        yield 0., ('TEM',)
+    else:
+        yield cutoff('TE', 0, 0), ('TE(0,0)',)
+    for order in count(1):
+        yield cutoff('TE', order, 0), (f'TE({order},0)', f'TM({order},0)')
+
+
+def enumerate_mode_candidates(geometry, parameters, candidate_count=None, *, harmonic=None, kz=None):
     """
     Return all propagating modes and the longest-decaying additional modes.
 
     The default target is the propagating count plus three. Explicit targets
     below the propagating count are raised to that count. Complete cutoff
     groups and exact-cutoff diagnostics can increase the actual count.
-    With harmonic set, enumerate only the supported EM2Da channels.
+    Harmonic selects an EM2Da spectrum. Kz selects a planar plate spectrum.
     For radial plates without a fixed harmonic, bound the display by the
     requested count because each axial order has infinitely many harmonics.
     """
@@ -275,8 +299,12 @@ def enumerate_mode_candidates(geometry, parameters, candidate_count=None, *, har
                 return candidates
     target = candidate_count
     previous_kc = None
-    cutoffs = (_ordered_cutoffs(geometry, parameters) if harmonic is None else
-               _fixed_harmonic_cutoffs(geometry, parameters, harmonic))
+    if kz is not None:
+        cutoffs = _planar_plate_cutoffs(geometry, parameters, kz)
+    elif harmonic is None:
+        cutoffs = _ordered_cutoffs(geometry, parameters)
+    else:
+        cutoffs = _fixed_harmonic_cutoffs(geometry, parameters, harmonic)
     for kc, labels in cutoffs:
         rows = [candidate(label, kc) for label in labels]
         if not rows[0].propagating:

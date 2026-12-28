@@ -226,8 +226,8 @@ def generate_portprofile_2d(geometry, mode, parameters, *, kz):
     """
     from .rf_portmodes.parallel_plate import generate_portprofile_2d as generate_plate_profile
 
-    if geometry.kind != 'plate':
-        raise ValueError('The planar port adapter currently requires plate geometry.')
+    if geometry.kind not in ('plate', 'periodic_line'):
+        raise ValueError('The planar port adapter requires a plate or periodic line.')
     geometry = replace(geometry, ctr=(geometry.ctr[0], geometry.ctr[1], 0.),
                        ax1=(0., 0., 1.))
     local = generate_plate_profile(geometry, mode, parameters, kz)

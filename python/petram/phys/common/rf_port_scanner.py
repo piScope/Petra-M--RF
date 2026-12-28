@@ -35,7 +35,7 @@ class PortScanner(DefaultParametricScanner):
     The convention applies only to the collected S-matrix.
     Each case drives one channel at unit amplitude and zero phase.
     The original drive settings are restored after the sweep.
-    For EM3D and EM2Da, propagating_only=True filters the reported matrix after
+    For EM3D, EM2D, and EM2Da, propagating_only=True filters the reported matrix after
     driving every retained channel. The S-matrix channel order is saved
     in solmetadata_<probe>_channels.txt.
     """
@@ -81,7 +81,7 @@ class PortScanner(DefaultParametricScanner):
     def set_data_from_model(self, root):
         from petram.phys.em3d.em3d_port import EM3D_Port
         from petram.phys.em3d.em3d_portarray import EM3D_PortArray
-        #from petram.phys.em2d.em2d_port import EM2D_Port
+        from petram.phys.em2d.em2d_port import EM2D_Port
         from petram.phys.em2da.em2da_port import EM2Da_Port
         from petram.phys.em1d.em1d_port import EM1D_Port
 
@@ -98,9 +98,7 @@ class PortScanner(DefaultParametricScanner):
                 for obj in phys_root[phys].walk():
                     if not obj.enabled:
                         continue
-                    if (isinstance(obj, EM3D_Port) or
-                        isinstance(obj, EM2Da_Port) or
-                        isinstance(obj, EM1D_Port)):
+                    if isinstance(obj, (EM3D_Port, EM2D_Port, EM2Da_Port, EM1D_Port)):
 
                         iports.append(str(obj.port_idx))
                         found = True
@@ -124,10 +122,8 @@ class PortScanner(DefaultParametricScanner):
                 for obj in phys_root[phys].walk():
                     if not obj.enabled:
                         continue
-                    if (isinstance(obj, EM3D_Port) or
-                        isinstance(obj, EM2Da_Port) or
-                        isinstance(obj, EM1D_Port) or
-                        isinstance(obj, EM3D_PortArray)):
+                    if isinstance(obj, (EM3D_Port, EM2D_Port, EM2Da_Port, EM1D_Port,
+                                        EM3D_PortArray)):
                         found = True
                 if found:
                     self.phys_name = phys
@@ -138,7 +134,7 @@ class PortScanner(DefaultParametricScanner):
 
         modal_ports = {}
         for obj in phys_root[self.phys_name].walk():
-            if isinstance(obj, (EM3D_Port, EM2Da_Port)) and obj.enabled:
+            if isinstance(obj, (EM3D_Port, EM2D_Port, EM2Da_Port)) and obj.enabled:
                 port_id = str(obj.port_idx)
                 if port_id in self.port and port_id in modal_ports:
                     raise ValueError(f'PortScan found more than one active port with ID {port_id}.')
@@ -157,17 +153,17 @@ class PortScanner(DefaultParametricScanner):
                 self._multimode = self._multimode or len(names) > 1
             self.set_data(list(range(len(self._channels))))
 
-        elif self.port and any(isinstance(port, EM2Da_Port)
+        elif self.port and any(isinstance(port, (EM2D_Port, EM2Da_Port))
                                for port in modal_ports.values()):
             missing = ', '.join(port_id for port_id in self.port if port_id not in modal_ports)
-            raise ValueError(f'PortScan found no active EM2Da port with ID(s) {missing}.')
+            raise ValueError(f'PortScan found no active port with ID(s) {missing}.')
         elif any(modal_ports[port_id].extra_names_len() > 1
                  for port_id in self.port if port_id in modal_ports):
             raise ValueError('A multimode PortScan requires a list of EM3D port IDs.')
 
     def __iter__(self):
         if self.propagating_only and not self._channels:
-            raise ValueError('PortScan(propagating_only=True) requires EM3D or EM2Da ports.')
+            raise ValueError('PortScan(propagating_only=True) requires EM3D, EM2D, or EM2Da ports.')
         super().__iter__()
         try:
             for _ in range(len(self)):
@@ -192,7 +188,7 @@ class PortScanner(DefaultParametricScanner):
     def apply_param(self, data):
         from petram.phys.em3d.em3d_port import EM3D_Port
         from petram.phys.em3d.em3d_portarray import EM3D_PortArray
-        #from petram.phys.em2d.em2d_port import EM2D_Port
+        from petram.phys.em2d.em2d_port import EM2D_Port
         from petram.phys.em2da.em2da_port import EM2Da_Port
         from petram.phys.em1d.em1d_port import EM1D_Port
 
@@ -213,7 +209,7 @@ class PortScanner(DefaultParametricScanner):
                 if not obj.enabled:
                     continue
 
-                if isinstance(obj, (EM3D_Port, EM2Da_Port)):
+                if isinstance(obj, (EM3D_Port, EM2D_Port, EM2Da_Port)):
                     selected = obj is selected_port if self._channels else port_id == str(obj.port_idx)
                     attributes = ('inc_amp_txt', 'inc_phase_txt', 'inc_amp',
                                   'inc_phase', 'mode_settings')
