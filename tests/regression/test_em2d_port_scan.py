@@ -1,98 +1,60 @@
 """
 Check planar modal port assembly against a matched parallel-plate guide.
 """
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from petram.engine import SerialEngine
-from petram.mesh.mesh_model import MFEMMesh, MeshFile
-from petram.mfem_model import MFEM_ModelRoot
+from petram.mesh.mesh_model import MeshFile
+from petram.model import load_model_json
 from petram.phys.em2d.em2d_floquet import EM2D_Floquet
-from petram.phys.em2d.em2d_model import EM2D
-from petram.phys.em2d.em2d_pec import EM2D_PEC
-from petram.phys.em2d.em2d_port import EM2D_Port
-from petram.phys.em2d.em2d_vac import EM2D_Vac
 from petram.phys.phys_const import epsilon0, mu0
 from petram.sol.probe import load_probe
-from petram.solver.parametric import Parametric
-from petram.solver.std_solver_model import StdSolver
-from petram.solver.superlu_model import SuperLU
 
 
+REPOSITORY = Path(__file__).resolve().parents[2]
 LENGTH = .085
 GAP = .055
 FREQUENCY = 6.e9
 CONDUCTIVITY = .015
 
 
-def _write_mesh(mfem, directory, angle):
-    mesh = mfem.Mesh.MakeCartesian2D(26, 13, mfem.Element.QUADRILATERAL, True, LENGTH, GAP)
-    apertures = {}
-    for index in range(mesh.GetNBE()):
-        axial = [mesh.GetVertexArray(v)[0] for v in mesh.GetBdrElementVertices(index)]
-        for end in (0., LENGTH):
-            if np.allclose(axial, end):
-                apertures[end] = mesh.GetBdrAttribute(index)
+def _model(directory: Path, kz: float, filtered: bool, phase: float | None = None):
+    example = REPOSITORY / 'examples' / (
+        'em2d_portscan' if phase is None else 'em2d_portscan_floquet')
+    model = load_model_json(example / 'model.json')
+    model.root_path = model.model_path = str(directory)
+    physics = model['Phys']['EM2D1']
+    ports = [physics['Boundary']['Port1'], physics['Boundary']['Port2']]
+    if phase is None and kz == 0:
+        physics['Domain']['Fill'].Nz_txt = str(kz)
+        for port in ports:
+            port.kz_txt = str(kz)
+            settings = port.mode_settings
+            settings['retained'] = settings['retained'].replace('TE(0,0)', 'TEM')
+            settings['excitation']['TEM'] = settings['excitation'].pop('TE(0,0)')
+    if phase is not None:
+        ports[0].mode_settings['excitation']['TE(0,0)'] = {'power': '4', 'phase': '37'}
+    if not filtered and phase is None:
+        model['Solver']['Parametric1'].scanner = 'PortScan()'
+    return model, ports, example
+
+
+def _rotate_mesh(model, directory: Path, angle: float) -> None:
+    mesh_group = model['Mesh']['Mesh1']
+    mesh = mesh_group['Mesh2D1'].run_serial()
     cos, sin = np.cos(angle), np.sin(angle)
     rotation = np.array([[cos, -sin], [sin, cos]])
     for index in range(mesh.GetNV()):
         vertex = mesh.GetVertexArray(index)
         vertex[:] = rotation @ vertex
-    mesh.Print(str(directory / 'plate.mesh'))
-    return apertures
-
-
-def _model(directory, apertures, kz, filtered, phase=None):
-    model = MFEM_ModelRoot()
-    model.root_path = model.model_path = str(directory)
-    general = model['General']
-    general.ns_name = 'global'
-    general.ns_string = 'from petram.phys.common.rf_port_scanner import PortScan\n'
-    mesh = model['Mesh'].add_node('Mesh1', MFEMMesh)
-    mesh_file = mesh.add_node('MeshFile1', MeshFile)
-    mesh_file.path = str(directory / 'plate.mesh')
+    mesh.Print(str(directory / 'rotated.mesh'))
+    del mesh_group['Mesh2D1']
+    mesh_file = mesh_group.add_node('MeshFile1', MeshFile)
+    mesh_file.path = str(directory / 'rotated.mesh')
     mesh_file.refine = 0
-
-    physics = model['Phys'].add_node('EM2D1', EM2D)
-    physics.freq_txt = str(FREQUENCY)
-    physics.order_txt = '3'
-    physics.coeffnorm_txt = str(mu0)
-    material = physics['Domain'].add_node('Fill', EM2D_Vac)
-    material.sel_index_txt = '1'
-    material.sigma_txt = str(CONDUCTIVITY)
-    material.Nz_txt = str(kz)
-    boundary = physics['Boundary']
-    if phase is None:
-        boundary.add_node('Walls', EM2D_PEC).sel_index_txt = 'remaining'
-        modes = ['TEM' if kz == 0 else 'TE(0,0)', 'TE(1,0)', 'TM(1,0)', 'TE(3,0)']
-    else:
-        floquet = physics['Pair'].add_node('PeriodicSides', EM2D_Floquet)
-        floquet.sel_index_txt = '1,3'
-        floquet.src_index_txt = '3'
-        floquet.dphase_txt = str(phase)
-        floquet.tol_txt = '1e-9'
-        modes = ['TE(0,0)', 'TM(0,0)', 'TE(0,-1)', 'TM(0,1)', 'TE(0,2)']
-    ports = []
-    for index, end in enumerate((0., LENGTH), 1):
-        port = boundary.add_node(f'Port{index}', EM2D_Port)
-        port.port_idx = index
-        port.modemn = 'Parallel-plate(MM)' if phase is None else 'Floquet(MM)'
-        port.sel_index_txt = str(apertures[end])
-        port.sigma_txt = str(CONDUCTIVITY)
-        port.kz_txt = str(kz)
-        port.mode_settings = {
-            'retained': ' '.join(modes), 'candidate_count': None,
-            'excitation': {mode: {'power': '0', 'phase': '0'} for mode in modes},
-        }
-        ports.append(port)
-    ports[0].mode_settings['excitation'][modes[0]] = {'power': '4', 'phase': '37'}
-    step = model['Solver'].add_node('Parametric1', Parametric)
-    step.assembly_method = 1
-    step.scanner = 'PortScan([2, 1], propagating_only=True)' if filtered else 'PortScan()'
-    stationary = step.add_node('Stationary1', StdSolver)
-    stationary.phys_model = 'EM2D1'
-    stationary.add_node('SuperLU1', SuperLU)
-    return model, ports
 
 
 def _check(directory, ports, kz, filtered, phase=None, probe='probe_Smat'):
@@ -121,36 +83,37 @@ def _check(directory, ports, kz, filtered, phase=None, probe='probe_Smat'):
     (0., False, 0., None), (24., True, .29, None), (18., False, 0., 26.),
 ])
 def test_planar_port_scan(tmp_path, monkeypatch, kz, filtered, angle, phase):
-    import mfem.ser as mfem
-
-    apertures = _write_mesh(mfem, tmp_path, angle)
-    model, ports = _model(tmp_path, apertures, kz, filtered, phase)
+    model, ports, example = _model(tmp_path, kz, filtered, phase)
     original = ports[0].mode_settings
-    model['General'].write_ns_script_data(dir=str(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('PETRAM_ARRAY_ID', '0')
     monkeypatch.setenv('PETRAM_ARRAY_COUNT', '1')
     engine = SerialEngine(model=model)
-    solver, = engine.run_build_ns(dir=str(tmp_path))
+    solver, = engine.run_build_ns(dir=str(example))
+    if angle:
+        _rotate_mesh(model, tmp_path, angle)
     engine.run_verify_setting()
     solver.run(engine, is_first=True)
     assert ports[0].mode_settings is original
-    assert next(iter(original['excitation'].values())) == {'power': '4', 'phase': '37'}
+    assert original['excitation'][original['retained'].split()[0]] == {'power': '4', 'phase': '37'}
+    if angle:
+        mesh = engine.emeshes[0]
+        vertices = np.array([mesh.GetVertexArray(i).copy() for i in range(mesh.GetNV())])
+        axis = np.array([np.cos(angle), np.sin(angle)])
+        normal = np.array([-axis[1], axis[0]])
+        np.testing.assert_allclose(np.ptp(vertices @ axis), LENGTH, atol=1e-12)
+        np.testing.assert_allclose(np.ptp(vertices @ normal), GAP, atol=1e-12)
     _check(tmp_path, ports, kz, filtered, phase)
 
 
 def test_verify_setting_reports_all_port_aperture_failures(tmp_path, monkeypatch):
-    import mfem.ser as mfem
-
-    apertures = _write_mesh(mfem, tmp_path, angle=0.)
-    model, ports = _model(tmp_path, apertures, kz=24., filtered=False)
+    model, ports, example = _model(tmp_path, kz=24., filtered=False)
     unused_pair = model['Phys']['EM2D1']['Pair'].add_node('UnusedPair', EM2D_Floquet)
     unused_pair.sel_index_txt = ''
     unused_pair.src_index_txt = ''
-    model['General'].write_ns_script_data(dir=str(tmp_path))
     monkeypatch.chdir(tmp_path)
     engine = SerialEngine(model=model)
-    engine.run_build_ns(dir=str(tmp_path))
+    engine.run_build_ns(dir=str(example))
     for port, kz in zip(ports, ('25.', '26.')):
         port.kz_txt = kz
 

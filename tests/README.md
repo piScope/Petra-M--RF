@@ -11,21 +11,18 @@ completes geometry generation, meshing, and its solver sequence without an
 exception or process failure. Logs and solutions are retained in a printed
 temporary directory. This suite does not assert numerical accuracy.
 
-The test groups are:
-
-- `test_examples.py`: run every `examples/*/model.py` as saved.
-- `regression`: runs tests to check numerical accuracy.
-- `others/`: smaller assembly, port, boundary-condition, and interface tests.
-
-Run the analytical regressions or smaller tests explicitly:
+The numerical regressions in `tests/regression/` use public examples to
+check analytical agreement and convergence. Run them explicitly with
 
 ```bash
 python -m pytest tests/regression/ -v
-python -m pytest tests/others/ -v
 ```
 
 An explicit path overrides the default collection. Use `python -m pytest
-tests/ -v` to collect all implemented groups.
+tests/ -v` to collect both groups.
+
+Low-level port and divergence constraint tests live in
+`TwoPiTestKit/unit_tests/rf/`. The public tests run independently of TestKit.
 
 Tests use RF from this checkout. To also use a sibling base checkout:
 

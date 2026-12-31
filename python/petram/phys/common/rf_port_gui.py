@@ -23,6 +23,8 @@ class PortPowerPanel(Panel):
                                       style=wx.TE_READONLY | wx.BORDER_NONE,
                                       size=(75, -1))
         self.real_power.SetToolTip('Analytically computed real forward power [W]')
+        self.real_power.CScheme = 'form'
+        
         sizer = wx.BoxSizer(wx.HORIZONTAL)
         sizer.Add(self.input, 1, wx.EXPAND)
         sizer.Add(wx.StaticText(self, label='Real forward [W]'),
@@ -47,6 +49,7 @@ class PortForwardPowerSummary(Panel):
         super().__init__(parent, id)
         self.forward_power = setting['forward_power']
         self.text = wx.TextCtrl(self, value='--', style=wx.TE_READONLY | wx.BORDER_NONE)
+        self.text.CScheme = 'form'
         layout = wx.BoxSizer(wx.HORIZONTAL)
         layout.Add(self.text, 1, wx.EXPAND)
         self.SetSizer(layout)

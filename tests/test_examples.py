@@ -66,9 +66,10 @@ class ExampleTests(unittest.TestCase):
             Path(location).mkdir(parents=True, exist_ok=True)
         cls.output = Path(tempfile.mkdtemp(
             prefix='petram_rf_examples_', dir=location))
-        mesh_dir = REPOSITORY / 'mesh'
-        if mesh_dir.is_dir():
-            shutil.copytree(mesh_dir, cls.output / 'mesh')
+        for name in ('mesh', 'cad'):
+            source = REPOSITORY / name
+            if source.is_dir():
+                shutil.copytree(source, cls.output / name)
         print(f'\nExample logs and solutions: {cls.output}', flush=True)
 
     def run_example(self, source):

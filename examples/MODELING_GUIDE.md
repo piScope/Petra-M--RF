@@ -5,9 +5,9 @@ notes below explain each example's purpose, physical setup, adaptation
 points, and expected solution. General physics interfaces and divergence
 constraint settings are described in the Petra-M manual.
 
-## coax: 10 MHz TEM reference
+## em3d_coax: 10 MHz TEM reference
 
-Use [coax](coax/) as the unconstrained EM3D coaxial reference. Its annular
+Use [em3d_coax](em3d_coax/) as the unconstrained EM3D coaxial reference. Its annular
 cross-section has inner radius 0.05 m and outer radius 0.15 m, extruded along
 z. It uses polynomial order 2, `Coax(TEM)` ports on boundaries 6 and 7,
 and PEC on the remaining boundaries. Port1 is excited and Port2 has zero
@@ -21,9 +21,9 @@ the longitudinal propagation phase and the port amplitude normalization.
 When changing dimensions, regenerate geometry and mesh and recheck the port
 and conductor selections. Match each port material to its adjacent domain.
 
-## coax_divfree: 10 kHz constrained TEM
+## em3d_coax_divfree: 10 kHz constrained TEM
 
-Use [coax_divfree](coax_divfree/) for the same coaxial geometry at 10 kHz.
+Use [em3d_coax_divfree](em3d_coax_divfree/) for the same coaxial geometry at 10 kHz.
 `Div1` enforces `div(J)=0` throughout the domain. The finite-element order
 remains 2.
 
@@ -33,9 +33,9 @@ obscure the expected TEM field. These parameters control quadrature, not
 finite-element polynomial order. Keep both ports consistent and test
 quadrature convergence after changing frequency or mesh.
 
-## coax_divfree_1KHz: lower-frequency constrained TEM
+## em3d_coax_divfree_1KHz: lower-frequency constrained TEM
 
-Use [coax_divfree_1KHz](coax_divfree_1KHz/) for the 1 kHz version. Geometry,
+Use [em3d_coax_divfree_1KHz](em3d_coax_divfree_1KHz/) for the 1 kHz version. Geometry,
 materials, PEC conditions, and divergence constraint follow the 10 kHz case.
 Both ports use `(intorder_a,intorder_b)=(2,6)` to obtain an accurate TEM
 field at this frequency.
