@@ -5,16 +5,13 @@
     "name": "Root",
     "class": "petram.mfem_model.MFEM_ModelRoot",
     "attributes": {
-      "model_path": "'/home/shiraiwa/src/TwoPiTest/piscope_projects'",
-      "pkg_versions": "{'petram_rf': '26.12.26', 'petram': '26.12.26', 'petram_dpg': '26.6.29', 'petram_rfp': '26.12.3', 'petram_extra': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28'}",
-      "root_path": "'/tmp/piscope_shiraiwa/bastet01.pid2077299/.###ifigure_home_shiraiwa_src_TwoPiTest_piscope_projects_em3d_portscan.pfz/proj/model1/mfem'"
+      "pkg_versions": "{'petram_extraphysnumba': '25.11.28', 'petram_extraphys': '25.11.28', 'petram_rf': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28', 'petram_dpg': '26.6.29', 'petram_extra': '26.12.26', 'petram_rfp': '26.12.3', 'petram': '26.12.26'}"
     },
     "children": [
       {
         "name": "General",
         "class": "petram.mfem_model.MFEM_GeneralRoot",
         "attributes": {
-          "model_source": "'/home/shiraiwa/venvs/py313/src/llm_sandbox/Petra-M--RF/examples/em3d_portscan'",
           "sel_index_txt": "'remaining'",
           "ns_name": "'global'"
         }
@@ -44,7 +41,7 @@
                 "name": "MeshFile1",
                 "class": "petram.mesh.mesh_model.MeshFile",
                 "attributes": {
-                  "path": "'{model}/../mesh/waveguide.mesh'",
+                  "path": "'{source}/../../mesh/waveguide.mesh'",
                   "refine": "1",
                   "sel_index_txt": "'remaining'"
                 }
@@ -172,7 +169,7 @@
                 "name": "Variable1",
                 "class": "petram.phys.aux_variable.AUX_Variable",
                 "attributes": {
-                  "aux_connection": "OrderedDict({0: ('EM3D1', 0)})",
+                  "aux_connection": "OrderedDict([(0, ('EM3D1', 0))])",
                   "oprt1_0": "'=delta(0.0, 0.0, 0.03, direction=[1,0,0])'",
                   "oprt1_0_txt": "'=delta(0.0, 0.0, 0.03, direction=[1,0,0])'",
                   "oprt2_0": "''",
@@ -186,7 +183,7 @@
                 "name": "Variable2",
                 "class": "petram.phys.aux_variable.AUX_Variable",
                 "attributes": {
-                  "aux_connection": "OrderedDict({0: ('EM3D1', 0)})",
+                  "aux_connection": "OrderedDict([(0, ('EM3D1', 0))])",
                   "oprt1_0": "'=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0])'",
                   "oprt1_0_txt": "'=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0])'",
                   "oprt2_0": "''",
@@ -200,7 +197,7 @@
                 "name": "Variable3",
                 "class": "petram.phys.aux_variable.AUX_Variable",
                 "attributes": {
-                  "aux_connection": "OrderedDict({0: ('EM3D1', 0)})",
+                  "aux_connection": "OrderedDict([(0, ('EM3D1', 0))])",
                   "oprt1_0": "'=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0, 0,1,0])'",
                   "oprt1_0_txt": "'=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0, 0,1,0])'",
                   "oprt2_0": "''",
@@ -225,7 +222,6 @@
             "name": "InitSetting1",
             "class": "petram.init_model.InitSetting",
             "attributes": {
-              "init_path": "'~/'",
               "init_value_txt": "'1.0'",
               "phys_model": "'EM3D1'",
               "sel_index_txt": "'remaining'"
@@ -270,5 +266,6 @@
         ]
       }
     ]
-  }
+  },
+  "relocatable": true
 }

@@ -109,11 +109,8 @@ from collections import OrderedDict
 def make_model():
     saved_data_version = 1
     obj1 = MFEM_ModelRoot(use_saved_version=saved_data_version)
-    obj1.root_path = '/tmp/piscope_shiraiwa/bastet01.pid2077299/.###ifigure_home_shiraiwa_src_TwoPiTest_piscope_projects_em3d_portscan.pfz/proj/model1/mfem'
-    obj1.model_path = '/home/shiraiwa/src/TwoPiTest/piscope_projects'
-    obj1.pkg_versions = {'petram_rf': '26.12.26', 'petram': '26.12.26', 'petram_dpg': '26.6.29', 'petram_rfp': '26.12.3', 'petram_extra': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28'}
+    obj1.pkg_versions = {'petram_extraphysnumba': '25.11.28', 'petram_extraphys': '25.11.28', 'petram_rf': '26.12.26', 'petram_ds': '1.4.0', 'petram_whp': '25.11.28', 'petram_dpg': '26.6.29', 'petram_extra': '26.12.26', 'petram_rfp': '26.12.3', 'petram': '26.12.26'}
     obj2 = obj1.add_node(name = "General", cls = MFEM_GeneralRoot, version=saved_data_version)
-    obj2.model_source = '/home/shiraiwa/venvs/py313/src/llm_sandbox/Petra-M--RF/examples/em3d_portscan'
     obj2.sel_index_txt = 'remaining'
     obj2.ns_name = "global"
     obj3 = obj1.add_node(name = "Geometry", cls = MFEM_GeomRoot, version=saved_data_version)
@@ -124,7 +121,7 @@ def make_model():
     obj5.sel_index_txt = 'remaining'
     obj6 = obj5.add_node(name = "MeshFile1", cls = MeshFile, version=saved_data_version)
     obj6.sel_index_txt = 'remaining'
-    obj6.path = '{model}/../mesh/waveguide.mesh'
+    obj6.path = '{source}/../../mesh/waveguide.mesh'
     obj6.refine = 1
     obj7 = obj5.add_node(name = "UniformRefinement1", cls = UniformRefinement, version=saved_data_version)
     obj7.enabled = False
@@ -187,7 +184,7 @@ def make_model():
     obj18 = obj9.add_node(name = "Variable1", cls = AUX_Variable, version=saved_data_version)
     obj18.sel_index_txt = 'remaining'
     obj18.variable_name = 'PointValue'
-    obj18.aux_connection = OrderedDict({0: ('EM3D1', 0)})
+    obj18.aux_connection = OrderedDict([(0, ('EM3D1', 0))])
     obj18.oprt_diag_txt = '-1'
     obj18.oprt1_0_txt = '=delta(0.0, 0.0, 0.03, direction=[1,0,0])'
     obj18.oprt1_0 = '=delta(0.0, 0.0, 0.03, direction=[1,0,0])'
@@ -196,7 +193,7 @@ def make_model():
     obj19 = obj9.add_node(name = "Variable2", cls = AUX_Variable, version=saved_data_version)
     obj19.sel_index_txt = 'remaining'
     obj19.variable_name = 'PointValue2'
-    obj19.aux_connection = OrderedDict({0: ('EM3D1', 0)})
+    obj19.aux_connection = OrderedDict([(0, ('EM3D1', 0))])
     obj19.oprt_diag_txt = '-1'
     obj19.oprt1_0_txt = '=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0])'
     obj19.oprt1_0 = '=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0])'
@@ -205,7 +202,7 @@ def make_model():
     obj20 = obj9.add_node(name = "Variable3", cls = AUX_Variable, version=saved_data_version)
     obj20.sel_index_txt = 'remaining'
     obj20.variable_name = 'PointValue3'
-    obj20.aux_connection = OrderedDict({0: ('EM3D1', 0)})
+    obj20.aux_connection = OrderedDict([(0, ('EM3D1', 0))])
     obj20.oprt_diag_txt = '-1'
     obj20.oprt1_0_txt = '=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0, 0,1,0])'
     obj20.oprt1_0 = '=deltam([0.0, 0.0, 0.03,0.0, 0.0, 0.03], direction=[1,0,0, 0,1,0])'
@@ -216,7 +213,6 @@ def make_model():
     obj22 = obj21.add_node(name = "InitSetting1", cls = InitSetting, version=saved_data_version)
     obj22.sel_index_txt = 'remaining'
     obj22.phys_model = 'EM3D1'
-    obj22.init_path = '~/'
     obj22.init_value_txt = '1.0'
     obj23 = obj1.add_node(name = "PostProcess", cls = MFEM_PostProcessRoot, version=saved_data_version)
     obj24 = obj1.add_node(name = "Solver", cls = MFEM_SolverRoot, version=saved_data_version)
@@ -227,6 +223,8 @@ def make_model():
     obj26 = obj25.add_node(name = "Stationary1", cls = StdSolver, version=saved_data_version)
     obj26.phys_model = 'EM3D1'
     obj27 = obj26.add_node(name = "SuperLU1", cls = SuperLU, version=saved_data_version)
+    source_dir = os.path.dirname(os.path.realpath(__file__))
+    obj1['General'].model_source = source_dir
     return obj1
 
 if __name__ == "__main__":
@@ -244,6 +242,8 @@ if __name__ == "__main__":
     debug.set_debug_level(debug_level)
     
     model = make_model()
+    model.root_path = os.getcwd()
+    model.model_path = os.getcwd()
     
     eng = Eng(model = model)
     eng.show_environment()
